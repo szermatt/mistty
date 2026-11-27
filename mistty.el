@@ -1488,7 +1488,7 @@ it's visible. Emacs won't do it on its own, since all it cares about is
 the point being visible."
   (mistty--check-major-mode)
   (when (and (equal (point) (mistty-cursor))
-             (mistty-on-prompt-p (point)))
+             (mistty--active-prompt))
     (let* ((pos (point))
            (end (mistty--last-non-ws))
            (lines-after-point (count-lines (point) end)))
@@ -1573,7 +1573,7 @@ Also updates prompt and point."
            (widen)
            (setq mistty--need-refresh nil)
            (setq on-prompt (unless mistty-fullscreen
-                             (mistty-on-prompt-p (mistty-cursor))))
+                             (mistty--active-prompt)))
 
            (let ((keep-markers on-prompt))
              (mistty-log "refresh (%s)@%s"
@@ -2066,7 +2066,7 @@ SCROLLINE is the scrolline at BEG."
             (mistty--enqueue
              mistty--queue
              (mistty--interact newline (interact)
-               (if (mistty-on-prompt-p (point))
+               (if mistty-bracketed-paste
                    (progn
                      (setq mistty-goto-cursor-next-time t)
                      (mistty--interact-send interact nl-seq)
@@ -2239,8 +2239,8 @@ buffers."
        (mistty--interact bol (interact)
          ;; While C-a is not, strictly-speaking, a positional,
          ;; it's a good sign that we're on a prompt.
-         (if (or (mistty-maybe-realize-possible-prompt (point))
-                 (mistty-on-prompt-p (point)))
+         (if (or (mistty-on-prompt-p (point))
+                 (mistty-maybe-realize-possible-prompt (point)))
              (progn
                (setq mistty-goto-cursor-next-time t)
                (mistty--interact-send
@@ -2289,8 +2289,8 @@ buffers."
        (mistty--interact eol (interact)
          ;; While C-e is not, strictly-speaking, a positional, it's
          ;; a good sign that we're on a prompt.
-         (if (or (mistty-maybe-realize-possible-prompt (point))
-                 (mistty-on-prompt-p (point)))
+         (if (or (mistty-on-prompt-p (point))
+                 (mistty-maybe-realize-possible-prompt (point)))
              (progn
                ;; If anything, move point to the cursor. This might
                ;; be the only visible effect if the cursor is
@@ -3064,7 +3064,7 @@ Might modify CS before allowing replay."
      ((not (mistty--changeset-p cs)))
 
      ;; modifications are part of the current prompt; replay them
-     ((mistty-on-prompt-p (mistty-cursor))
+     ((mistty--active-prompt)
       (setq replay t))
 
      ;; modifications are part of a possible prompt; realize it, keep

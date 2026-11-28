@@ -494,18 +494,12 @@ impl VTerm {
             let cursor = grid.cursor.point;
             let scrolline = screen_top + grid.count_scrollines(Line(0), cursor.line);
 
-            let mut wrapped_lines = grid
-                .ranged_iter(Line(0), cursor.line)
+            let top_line = Line(-(this.scrollback_row_count() as i32));
+            let wrapped_lines = this
+                .row_range(top_line, cursor.line)
                 .rev()
                 .take_while(|(_, row)| row.is_wrapped())
                 .count();
-            if wrapped_lines == cursor.line.0 as usize {
-                wrapped_lines += this
-                    .scrollback_rows()
-                    .rev()
-                    .take_while(|row| row.is_wrapped())
-                    .count();
-            }
             let column = cursor.column + wrapped_lines * grid.columns();
 
             (scrolline, column)
@@ -663,13 +657,17 @@ impl VTerm {
     /// Note that negative lines may reference lines in scrollback
     /// which might not exist in the grid. Positive lines always
     /// reference existing screen lines.
-    fn all_rows(&self) -> impl Iterator<Item = (Line, &Row<Cell>)> {
+    fn all_rows(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
         let start_line = Line(-(self.scrollback_row_count() as i32));
 
-        self.scrollback_rows()
+        self.scrollback
+            .iter()
             .enumerate()
             .map(move |(i, r)| (start_line + (i as i32), r))
-            .chain(self.grid().screen_iter())
+            .chain(
+                self.grid()
+                    .ranged_iter(self.grid().topmost_line(), self.bottommost_line() + 1),
+            )
     }
 
     /// Return a subset of the rows.
@@ -682,16 +680,22 @@ impl VTerm {
         &self,
         start: Line,
         end: Line,
-    ) -> impl Iterator<Item = (Line, &Row<Cell>)> {
+    ) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
         assert!(start <= end, "Invalid row range {start} > {end}");
-        if start.0 >= 0 {
+        let grid_topmost = self.grid().topmost_line();
+        if start >= grid_topmost {
             Either::Left(self.grid().ranged_iter(start, end))
         } else {
             let min_start = Line(-(self.scrollback_row_count() as i32));
             assert!(start >= min_start, "Invalid row range {start} too low");
-            let skip_count = (start.0 - min_start.0) as usize;
-            let take_count = (end.0 - start.0) as usize;
-            Either::Right(self.all_rows().skip(skip_count).take(take_count))
+            let sb_start = (start.0 - min_start.0) as usize;
+            let sb_end = (end.min(grid_topmost).0 - min_start.0) as usize;
+            let sb_iter = self.scrollback[sb_start..sb_end]
+                .iter()
+                .enumerate()
+                .map(move |(i, r)| (start + (i as i32), r));
+            let grid_iter = self.grid().ranged_iter(grid_topmost, end.max(grid_topmost));
+            Either::Right(sb_iter.chain(grid_iter))
         }
     }
 
@@ -2613,12 +2617,35 @@ mod tests {
         );
         assert_eq!(
             vec![
+                (Line(-4), "line 2".to_string()),
+                (Line(-5), "line 1".to_string()),
+            ],
+            vterm
+                .row_range(Line(-5), Line(-3))
+                .rev()
+                .map(|(l, r)| (l, row_to_string(r)))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            vec![
                 (Line(-3), "line 3".to_string()),
                 (Line(-2), "line 4".to_string()),
                 (Line(-1), "line 5".to_string()),
             ],
             vterm
                 .row_range(Line(-3), Line(0))
+                .map(|(l, r)| (l, row_to_string(r)))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            vec![
+                (Line(-1), "line 5".to_string()),
+                (Line(-2), "line 4".to_string()),
+                (Line(-3), "line 3".to_string()),
+            ],
+            vterm
+                .row_range(Line(-3), Line(0))
+                .rev()
                 .map(|(l, r)| (l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
@@ -2646,6 +2673,30 @@ mod tests {
                 .map(|(l, r)| (l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
+        assert_eq!(
+            vec![
+                (Line(1), "line 7".to_string()),
+                (Line(0), "line 6".to_string()),
+                (Line(-1), "line 5".to_string()),
+                (Line(-2), "line 4".to_string()),
+            ],
+            vterm
+                .row_range(Line(-2), Line(2))
+                .rev()
+                .map(|(l, r)| (l, row_to_string(r)))
+                .collect::<Vec<_>>()
+        );
+        let forward: Vec<_> = vterm
+            .all_rows()
+            .map(|(l, r)| (l, row_to_string(r)))
+            .collect();
+        let mut backward: Vec<_> = vterm
+            .all_rows()
+            .rev()
+            .map(|(l, r)| (l, row_to_string(r)))
+            .collect();
+        backward.reverse();
+        assert_eq!(forward, backward);
     }
 
     #[test]

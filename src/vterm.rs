@@ -468,11 +468,48 @@ impl VTerm {
     }
 
     /// Scrolline that correspond to the line the cursor is on.
-    pub(crate) fn scrolline_at_cursor(&self) -> Scrolline {
-        self.scrolline_at_screen_top()
-            + self
-                .grid()
-                .count_scrollines(Line(0), self.grid().cursor.point.line)
+    ///
+    /// Note that this refers to a scrolline on the main screen, even
+    /// when the current buffer is the alt buffer, so the scrolline might not be shown at the time
+    // this is called.
+    pub(crate) fn scrolline_at_cursor(&mut self) -> Scrolline {
+        self.with_main_screen(|this| {
+            let cursor = this.grid().cursor.point;
+
+            this.scrolline_at_screen_top() + this.grid().count_scrollines(Line(0), cursor.line)
+        })
+    }
+
+    /// Scrolline and column that correspond to the point the cursor is on.
+    ///
+    /// The returned column start at the beginning of the returned scrolline. If the cursor is currently
+    /// on a wrapped line, the total column value may be larger than the screen width.
+    ///
+    /// Note that this refers to a position on the main screen, even
+    /// when the current buffer is the alt buffer.
+    pub(crate) fn scrolline_position_at_cursor(&mut self) -> (Scrolline, Column) {
+        self.with_main_screen(|this| {
+            let screen_top = this.scrolline_at_screen_top();
+            let grid = this.grid();
+            let cursor = grid.cursor.point;
+            let scrolline = screen_top + grid.count_scrollines(Line(0), cursor.line);
+
+            let mut wrapped_lines = grid
+                .ranged_iter(Line(0), cursor.line)
+                .rev()
+                .take_while(|(_, row)| row.is_wrapped())
+                .count();
+            if wrapped_lines == cursor.line.0 as usize {
+                wrapped_lines += this
+                    .scrollback_rows()
+                    .rev()
+                    .take_while(|row| row.is_wrapped())
+                    .count();
+            }
+            let column = cursor.column + wrapped_lines * grid.columns();
+
+            (scrolline, column)
+        })
     }
 
     /// Return the line that currently corresponds to the given
@@ -772,49 +809,41 @@ impl VTerm {
             return;
         }
 
-        let alt_buf = self.mode().intersects(TermMode::ALT_SCREEN);
-        if alt_buf {
-            self.inner.swap_alt();
-        }
+        self.with_main_screen(|this| {
+            this.modification_tracker = Some(match this.modification_tracker.take() {
+                // create new
+                None => ModificationTracker {
+                    target,
+                    hashes: this.hash_lines(screen_top, target),
+                },
+                // restrict existing. It is important to keep existing
+                // hashes and not recompute them as the current scrolline
+                // data might have already changed since then.
+                Some(mut t) if t.target > target => {
+                    t.hashes.drain(0..(t.target - target));
+                    t.target = target;
 
-        self.modification_tracker = Some(match self.modification_tracker.take() {
-            // create new
-            None => ModificationTracker {
-                target,
-                hashes: self.hash_lines(screen_top, target),
-            },
-            // restrict existing. It is important to keep existing
-            // hashes and not recompute them as the current scrolline
-            // data might have already changed since then.
-            Some(mut t) if t.target > target => {
-                t.hashes.drain(0..(t.target - target));
-                t.target = target;
+                    t
+                }
+                // expand existing.
+                Some(mut t) if t.target < target && t.target > screen_top => {
+                    let mut new_hashes = this.hash_lines(t.target, target);
+                    t.hashes.truncate(t.target - screen_top);
+                    new_hashes.append(&mut t.hashes);
+                    std::mem::swap(&mut t.hashes, &mut new_hashes);
+                    t.target = target;
 
-                t
-            }
-            // expand existing.
-            Some(mut t) if t.target < target && t.target > screen_top => {
-                let mut new_hashes = self.hash_lines(t.target, target);
-                t.hashes.truncate(t.target - screen_top);
-                new_hashes.append(&mut t.hashes);
-                std::mem::swap(&mut t.hashes, &mut new_hashes);
-                t.target = target;
-
-                t
-            }
-            // replace existing
-            Some(t) if t.target < target => ModificationTracker {
-                target,
-                hashes: self.hash_lines(screen_top, target),
-            },
-            // tracker.target = target, keep it
-            Some(t) => t,
+                    t
+                }
+                // replace existing
+                Some(t) if t.target < target => ModificationTracker {
+                    target,
+                    hashes: this.hash_lines(screen_top, target),
+                },
+                // tracker.target = target, keep it
+                Some(t) => t,
+            });
         });
-
-        if alt_buf {
-            self.inner.swap_alt();
-        }
-        assert_eq!(alt_buf, self.mode().intersects(TermMode::ALT_SCREEN));
     }
 
     /// Collect events to send back to the lisp side.
@@ -995,6 +1024,25 @@ impl VTerm {
         }
 
         None
+    }
+
+    fn with_main_screen<F, T>(&mut self, func: F) -> T
+    where
+        F: FnOnce(&mut Self) -> T,
+    {
+        let alt_buf = self.mode().intersects(TermMode::ALT_SCREEN);
+        if alt_buf {
+            self.inner.swap_alt();
+        }
+
+        let ret = func(self);
+
+        if alt_buf {
+            self.inner.swap_alt();
+        }
+        assert_eq!(alt_buf, self.mode().intersects(TermMode::ALT_SCREEN));
+
+        ret
     }
 }
 
@@ -2278,6 +2326,82 @@ mod tests {
 
         fixture.process_bytes(b"line 6\r\nline 7\r\n");
         assert_eq!(Scrolline(5), fixture.vterm.scrolline_at_screen_top());
+    }
+
+    #[test]
+    fn scrolline_at_cursor_empty() {
+        let mut vterm = VTerm::new(10, 3, VTermOptions::default());
+        assert_eq!(Scrolline(0), vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(0), Column(0)),
+            vterm.scrolline_position_at_cursor()
+        );
+    }
+
+    #[test]
+    fn scrolline_at_cursor_with_wrapped_lines() {
+        let mut fixture = Fixture::setup(); // 10x3
+
+        fixture.process_bytes(b"line 1\r\n12345");
+        assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(1), Column(5)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
+
+        // Wrap onto the next line
+        fixture.process_bytes(b"67890abc");
+        assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(1), Column(13)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
+    }
+
+    #[test]
+    fn scrolline_position_at_cursor_wrapped_into_scrollback() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"a\r\nb\r\n12345678901234567890abc");
+        assert_eq!(Scrolline(2), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(2), Column(23)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
+    }
+
+    #[test]
+    fn scrolline_at_cursor_in_alt_screen() {
+        let mut fixture = Fixture::setup(); // 10x3
+
+        fixture.process_bytes(b"line 1\r\n1234567890abc");
+        assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(1), Column(13)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
+
+        // Switch to alt screen and move cursor there
+        fixture.process_bytes(b"\x1b[?1049h\x1b[1;1Halt");
+        assert!(fixture.vterm.mode().contains(TermMode::ALT_SCREEN));
+
+        // Should still report the main screen cursor position and preserve ALT_SCREEN
+        assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(1), Column(13)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
+        assert!(fixture.vterm.mode().contains(TermMode::ALT_SCREEN));
+
+        // Switch back to main screen
+        fixture.process_bytes(b"\x1b[?1049l");
+        assert!(!fixture.vterm.mode().contains(TermMode::ALT_SCREEN));
+        assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
+        assert_eq!(
+            (Scrolline(1), Column(13)),
+            fixture.vterm.scrolline_position_at_cursor()
+        );
     }
 
     #[test]

@@ -285,20 +285,13 @@ impl PromptDetector {
 
     /// React to bracketed paste being set or unset.
     pub(crate) fn set_bracketed_paste(&mut self, vterm: &mut VTerm, value: bool) {
-        if vterm.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
-
         if value && !vterm.mode().intersects(TermMode::BRACKETED_PASTE) {
-            let mut start = vterm.scrolline_at_cursor();
+            let (mut start, column) = vterm.scrolline_position_at_cursor();
 
             // Handle the ZSH case, where BRACKETED_PASTE is turned on
             // where user input is expected and not at the beginning of
             // the prompt, like Bash or Fish.
-            if self.last_prompt_sp < start
-                && (start - self.last_prompt_sp) <= 2
-                && vterm.grid().cursor.point.column.0 > 0
-            {
+            if self.last_prompt_sp < start && (start - self.last_prompt_sp) <= 2 && column.0 > 0 {
                 start = self.last_prompt_sp;
             }
 
@@ -306,12 +299,13 @@ impl PromptDetector {
             return;
         }
         if !value && vterm.mode().intersects(TermMode::BRACKETED_PASTE) {
-            let scrolline = if vterm.grid().cursor.point.column.0 == 0 {
-                vterm.scrolline_at_cursor()
+            let (at_cursor, cursor_column) = vterm.scrolline_position_at_cursor();
+            let end = if cursor_column.0 == 0 {
+                at_cursor
             } else {
-                vterm.scrolline_at_cursor() + 1
+                at_cursor + 1
             };
-            self.end_prompt(vterm, PromptSource::BracketedPaste, scrolline);
+            self.end_prompt(vterm, PromptSource::BracketedPaste, end);
         }
     }
 
@@ -319,7 +313,8 @@ impl PromptDetector {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
-        self.report_prompt(vterm, PromptSource::Osc133, vterm.scrolline_at_cursor());
+        let start = vterm.scrolline_at_cursor();
+        self.report_prompt(vterm, PromptSource::Osc133, start);
         if click_events {
             self.update_prompt(PromptOptions {
                 click_events,
@@ -328,16 +323,13 @@ impl PromptDetector {
         }
     }
 
-    pub(crate) fn osc133_command_start(&mut self, vterm: &VTerm) {
+    pub(crate) fn osc133_command_start(&mut self, vterm: &mut VTerm) {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
         if self.current.is_some() {
             self.update_prompt(PromptOptions {
-                user_input_start: Some((
-                    vterm.scrolline_at_cursor(),
-                    vterm.grid().cursor.point.column,
-                )),
+                user_input_start: Some(vterm.scrolline_position_at_cursor()),
                 ..PromptOptions::default()
             });
         }
@@ -370,7 +362,8 @@ impl PromptDetector {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
-        self.end_prompt(vterm, PromptSource::Osc133, vterm.scrolline_at_cursor());
+        let end = vterm.scrolline_at_cursor();
+        self.end_prompt(vterm, PromptSource::Osc133, end);
     }
 
     fn report_prompt(&mut self, vterm: &mut VTerm, source: PromptSource, start: Scrolline) {
@@ -660,6 +653,47 @@ mod tests {
             vec![
                 PromptChange::Start(PromptSource::BracketedPaste, Scrolline(0)),
                 PromptChange::End(Scrolline(2)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_in_alt_screen() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\n$ ");
+
+        fixture.process_bytes(b"\x1b[?1049h"); // alt_screen on
+        fixture.process_bytes(b"\x1b[?2004h"); // bracketed paste on
+        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::BracketedPaste, Scrolline(3)),
+                PromptChange::End(Scrolline(4)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_close_in_alt_screen_uses_main_cursor() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b[?2004h$ echo ok\r\n");
+
+        fixture.process_bytes(b"\x1b[?1049h"); // alt screen on
+        fixture.process_bytes(b"a\r\n");
+        fixture.process_bytes(b"b\r\n");
+        fixture.process_bytes(b"c\r\n");
+        fixture.process_bytes(b"d\r\n");
+        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::BracketedPaste, Scrolline(0)),
+                // Only the position on the main screen matter, not
+                // the position on the alt screen.
+                PromptChange::End(Scrolline(1)),
             ],
             fixture.processor.collect_prompt_changes()
         );

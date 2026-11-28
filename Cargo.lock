@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "mistty-alacritty-vt"
-version = "2.4.0"
+version = "2.4.1-alpha"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

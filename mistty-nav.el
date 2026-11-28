@@ -402,7 +402,7 @@ specified direction. It returns nil once there are no more ranges."
   (unless (memq direction '(forward backward))
     (error "Direction should be forward or backward, not %S" direction))
   (let* (;; Prompts in the terminal zone
-         (active (seq-into (reverse (mistty--all-prompts mistty--prompt-cell))
+         (active (seq-into (mistty--all-prompts mistty--prompt-cell)
                            'vector))
          (top-active-pos (or (when (length> active 0)
                                (mistty--find-scrolline

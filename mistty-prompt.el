@@ -103,17 +103,28 @@ The old prompt, if any, is pushed into the archive."
     (push old (mistty--prompt-cell-archive cell)))
   (setf (mistty--prompt-cell-current cell) prompt))
 
-(defsubst mistty--all-prompts (cell)
+(defun mistty--all-prompts (cell)
   "Return a list containing all prompts in CELL.
 
-The list is sorted from most recent (lower in the buffer) to less
-recent (higher in the buffer).
+The list is sorted from oldest (higher in the buffer) to most
+recent (lower in the buffer).
 
-This includes current and archived prompts."
-  (let ((archive (mistty--prompt-cell-archive cell)))
-    (if-let* ((current (mistty--prompt-cell-current cell)))
-        (cons current archive)
-      archive)))
+This includes current and archived prompts. Overlapping or out-of-order
+prompts are skipped, keeping the most recent one."
+  (let* ((archive (mistty--prompt-cell-archive cell))
+         (raw (if-let* ((current (mistty--prompt-cell-current cell)))
+                  (cons current archive)
+                archive))
+         (result nil)
+         (prev-start nil))
+    (dolist (p raw)
+      (when (or (null prev-start)
+                (and (< (mistty--prompt-start p) prev-start)
+                     (mistty--prompt-end p)
+                     (<= (mistty--prompt-end p) prev-start)))
+        (push p result)
+        (setq prev-start (mistty--prompt-start p))))
+    result))
 
 (defvar-local mistty--prompt-cell nil
   "A `mistty--prompt-cell' instance.

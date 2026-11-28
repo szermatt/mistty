@@ -23,6 +23,7 @@ use alacritty_terminal::{
 };
 use either::Either;
 use emacs::{Env, IntoLisp, Result, Value};
+use std::cmp::min;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 emacs::use_functions! {
@@ -48,7 +49,7 @@ emacs::use_symbols! {
     report_focus_sym => "report-focus"
     fullscreen_sym => "fullscreen"
     cleared_screen_sym => "cleared-screen"
-    cleared_scrollback_sym => "cleared-scrollback"
+    clear_scrollback_sym => "clear-scrollback"
     modified_sym => "modified"
     reset_sym => "reset"
     colon_allow_clearing_scrollback => ":allow-clearing-scrollback"
@@ -184,8 +185,8 @@ pub(crate) enum VTermChange {
     /// Screen has been cleared
     ClearedScreen,
 
-    /// Scrollback has been cleared
-    ClearedScrollback,
+    /// Scrollback should be cleared from the given scrolline.
+    ClearScrollback(Scrolline),
 
     /// Terminal has been reset. This is generally accompanied by
     /// changes for clearing state, such as keyboard mode, bracketed
@@ -240,7 +241,7 @@ impl<'e> IntoLisp<'e> for VTermChange {
             VTermChange::Cwd(None) => env.cons(cwd_sym, nil_sym),
             VTermChange::Cwd(Some(url)) => env.cons(cwd_sym, url),
             VTermChange::ClearedScreen => env.cons(cleared_screen_sym, ()),
-            VTermChange::ClearedScrollback => env.cons(cleared_scrollback_sym, ()),
+            VTermChange::ClearScrollback(limit) => env.cons(clear_scrollback_sym, limit),
             VTermChange::Reset => env.cons(reset_sym, ()),
             VTermChange::ShowCursor(on) => env.cons(cursor_sym, on),
             VTermChange::ReportFocus(on) => env.cons(report_focus_sym, on),
@@ -542,18 +543,24 @@ impl VTerm {
             .resize(VTermDimensions::new(width, height, history_size));
     }
 
-    /// Clear history, normally after having written scrollback to the
-    /// buffer.
+    /// Clear scrollback from `limit` onwards.
     ///
-    /// This clears both the scrollback stored in [VTerm] as the
-    /// history stored in the grid.
-    pub(crate) fn clear_scrollback(&mut self) {
-        let new_base = self.scrolline_at_screen_top();
+    /// This clears both the scrollback stored in [VTerm] and the
+    /// history stored in the grid, and records a
+    /// [VTermChange::ClearScrollback] change for the elisp side.
+    pub(crate) fn clear_scrollback(&mut self, limit: Scrolline) {
+        let terminal_start = Line(0);
+        let limit_line = if limit <= self.base_scrolline() {
+            self.top_line()
+        } else {
+            self.terminal_line_for_scrolline(limit)
+                .unwrap_or(terminal_start)
+        };
+        self.erase_scrollback_range(min(limit_line, terminal_start), terminal_start);
 
-        self.scrollback.clear();
-        self.inner.grid_mut().clear_history();
-
-        self.base_scrolline = new_base;
+        // Report the call to the elisp side, so it can delete
+        // whatever needs to be deleted from the scrollback on that side.
+        self.changes.push(VTermChange::ClearScrollback(limit));
     }
 
     /// Remove everything but the beginning of the first scrolline
@@ -583,10 +590,6 @@ impl VTerm {
         );
         assert!(end <= Line(0), "Invalid range end {end} > 0");
         if start == end {
-            return;
-        }
-        if start == top_line && end == Line(0) {
-            self.clear_scrollback();
             return;
         }
 
@@ -1231,6 +1234,19 @@ impl<'a> HandlerProxy<'a> {
             prompt_detector,
         }
     }
+
+    fn clear_scrollback(self: &mut Self) {
+        let origin = Scrolline(0);
+        let limit = if self.vterm.options.allow_clearing_scrollback {
+            origin
+        } else {
+            self.prompt_detector
+                .current_prompt()
+                .map(|p| p.end.unwrap_or(p.start))
+                .unwrap_or(origin)
+        };
+        self.vterm.clear_scrollback(limit);
+    }
 }
 
 impl<'a> Handler for HandlerProxy<'a> {
@@ -1403,11 +1419,8 @@ impl<'a> Handler for HandlerProxy<'a> {
     fn clear_screen(&mut self, mode: ClearMode) {
         match mode {
             ClearMode::Saved => {
-                if self.vterm.options.allow_clearing_scrollback
-                    && !self.vterm.mode().intersects(TermMode::ALT_SCREEN)
-                {
-                    self.vterm.clear_scrollback();
-                    self.vterm.record(VTermChange::ClearedScrollback);
+                if !self.vterm.mode().intersects(TermMode::ALT_SCREEN) {
+                    self.clear_scrollback();
                 }
             }
             ClearMode::All => {
@@ -1419,6 +1432,7 @@ impl<'a> Handler for HandlerProxy<'a> {
                 // or below the prompt
                 // TODO: Handle prompts starting in scrollback (terminal_line < Line(0)).
                 if let Some(prompt) = self.prompt_detector.current_prompt()
+                    && prompt.is_active()
                     && let Some(terminal_line) =
                         self.vterm.terminal_line_for_scrolline(prompt.start)
                 {
@@ -1448,15 +1462,11 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn reset_state(&mut self) {
         self.vterm.inner.clear_screen(ClearMode::All);
+        // move history to VTerm.scrollback for safekeeping, as
+        // reset_state() would erase everything.
         self.vterm.move_history();
-        if self.vterm.options.allow_clearing_scrollback {
-            // clear_screen and move_history put lines into
-            // scrollback. Even if the scrollback is later on cleared,
-            // it is important to go through these steps to update the
-            // scrolline correctly, so it matches with the elisp side.
-            self.vterm.clear_scrollback();
-            self.vterm.record(VTermChange::ClearedScrollback);
-        }
+        self.clear_scrollback();
+
         self.prompt_detector
             .reset(self.vterm.scrolline_at_screen_top());
         self.vterm.inner.reset_state();
@@ -1855,7 +1865,7 @@ mod tests {
         assert_eq!(2, vterm.grid().history_size());
 
         // this should clear both the scrollback in VTerm::scrollback and the grid history
-        vterm.clear_scrollback();
+        vterm.clear_scrollback(Scrolline(0));
 
         assert_eq!(0, vterm.grid().history_size());
         assert_eq!(0, vterm.scrollback_row_count());
@@ -2344,7 +2354,115 @@ mod tests {
     }
 
     #[test]
-    fn ignore_clear_scrollback() {
+    fn clear_scrollback_with_limit() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        // 3 rows in VTerm.scrollback (scrollines 0..3), 2 rows in grid history (scrollines 3..5)
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        fixture.vterm.move_history();
+        fixture.process_bytes(b"line 6\r\nline 7\r\n");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(5, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
+
+        // Limit on screen: nothing erased in scrollback, change still reported.
+        vterm.clear_scrollback(Scrolline(5));
+        assert_eq!(5, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(0), vterm.base_scrolline());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(5))],
+            vterm.collect_changes().unwrap()
+        );
+
+        // Limit beyond bottom of screen: nothing erased in scrollback, change still reported.
+        vterm.clear_scrollback(Scrolline(20));
+        assert_eq!(5, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(0), vterm.base_scrolline());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(20))],
+            vterm.collect_changes().unwrap()
+        );
+
+        // Limit in middle of scrollback (scrolline 2): keeps "line 1" and "line 2".
+        vterm.clear_scrollback(Scrolline(2));
+        assert_eq!(2, vterm.scrollback_row_count());
+        assert_eq!(0, vterm.grid().history_size());
+        assert_eq!(Scrolline(0), vterm.base_scrolline());
+        assert_eq!(Scrolline(2), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec!["line 1", "line 2"],
+            vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(2))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_limit_before_base_scrolline() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        fixture.vterm.flush_scrollback();
+        assert_eq!(Scrolline(3), fixture.vterm.base_scrolline());
+
+        fixture.process_bytes(b"line 6\r\nline 7\r\n");
+        let vterm = &mut fixture.vterm;
+        assert_eq!(2, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
+
+        // Limit before base_scrolline clears all remaining scrollback.
+        vterm.clear_scrollback(Scrolline(1));
+        assert_eq!(0, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(5), vterm.base_scrolline());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(1))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_with_wrapped_limit() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        // Scrolline 0: "line 1"
+        // Scrolline 1: "1234567890" (wrapped) + "12345"
+        // Scrolline 2: "line 2"
+        fixture.process_bytes(b"line 1\r\n123456789012345\r\nline 2\r\nline 3\r\nline 4\r\n");
+        let vterm = &mut fixture.vterm;
+        assert_eq!(4, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(3), vterm.scrolline_at_screen_top());
+
+        // Clearing from scrolline 1 removes both wrapped rows of scrolline 1 and scrolline 2.
+        vterm.clear_scrollback(Scrolline(1));
+        assert_eq!(1, vterm.scrollback_row_count());
+        assert_eq!(Scrolline(1), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec!["line 1"],
+            vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(1))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_without_prompt() {
         let mut fixture = Fixture::setup();
         fixture.vterm.enable_scrollback();
 
@@ -2352,7 +2470,145 @@ mod tests {
         assert_eq!(3, fixture.vterm.grid().history_size());
 
         fixture.handler().clear_screen(ansi::ClearMode::Saved);
-        assert_eq!(3, fixture.vterm.grid().history_size());
+        assert_eq!(0, fixture.vterm.grid().history_size());
+        assert_eq!(0, fixture.vterm.scrollback_row_count());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(0))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_with_active_prompt() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        // Scrollines 0, 1 before prompt; active prompt starts at scrolline 2 and spans into scrollback
+        fixture.process_bytes(
+            b"line 1\r\nline 2\r\n\x1b]133;A\x07prompt\r\n$ \x1b]133;B\x07cmd1\r\ncmd2\r\ncmd3",
+        );
+        assert_eq!(3, fixture.vterm.scrollback_row_count());
+
+        fixture.process_bytes(b"\x1b[3J");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(
+            vec!["line 1", "line 2"],
+            vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(Scrolline(2), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(2))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_with_ended_prompt() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        // Scrolline 0: "line 1"
+        // Scrolline 1: "$ clear" (prompt start=1, end=2)
+        // Scrollines 2..6: output scrolling into scrollback
+        fixture.process_bytes(
+            b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07out 1\r\nout 2\r\nout 3\r\nout 4",
+        );
+        assert_eq!(3, fixture.vterm.scrollback_row_count());
+
+        fixture.process_bytes(b"\x1b[3J");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(
+            vec!["line 1", "$ clear"],
+            vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(Scrolline(2), vterm.scrolline_at_screen_top());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(2))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_with_ended_prompt_on_screen_bottom() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        // Scrollines 0, 1 in scrollback; scrollines 2, 3, 4 on screen.
+        // Prompt starts at scrolline 4 and ends on the same line -> end = Scrolline(5),
+        // which is past the bottom of the screen.
+        fixture.process_bytes(
+            b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\x1b]133;C\x07",
+        );
+        assert_eq!(2, fixture.vterm.scrollback_row_count());
+
+        fixture.process_bytes(b"\x1b[3J");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(
+            vec!["line 1", "line 2"],
+            vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(5))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_allowed_clears_all_scrollback() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+        fixture.vterm.set_options(VTermOptions {
+            allow_clearing_scrollback: true,
+            ..Default::default()
+        });
+
+        fixture.process_bytes(
+            b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07out 1\r\nout 2\r\nout 3",
+        );
+        assert_eq!(2, fixture.vterm.scrollback_row_count());
+
+        fixture.process_bytes(b"\x1b[3J");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(0, vterm.scrollback_row_count());
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(0))],
+            vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn clear_scrollback_in_alt_screen() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.enable_scrollback();
+        fixture.vterm.set_options(VTermOptions {
+            allow_clearing_scrollback: true,
+            ..Default::default()
+        });
+
+        fixture.process_bytes(b"line 1\r\nline2\r\nline3\r\nline4\r\nline5\r\n");
+        assert_eq!(3, fixture.vterm.scrollback_row_count());
+
+        fixture.process_bytes(b"\x1b[?1049h"); // alt screen
+        fixture.vterm.collect_changes().unwrap(); // empty changes
+        fixture.process_bytes(b"\x1b[3J"); // clear scrollback
+
+        // scrollback shouldn't be cleared when in alt screen
+        let vterm = &mut fixture.vterm;
+        assert_eq!(3, vterm.scrollback_row_count());
+        assert_eq!(Vec::<VTermChange>::new(), vterm.collect_changes().unwrap());
     }
 
     #[test]
@@ -2469,7 +2725,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_fills_scrollback() {
+    fn reset_clears_scrollback_without_prompt() {
         let mut fixture = Fixture::setup();
         fixture.vterm.enable_scrollback();
 
@@ -2479,29 +2735,104 @@ mod tests {
         assert_eq!(0, fixture.vterm.scrollback_row_count());
         assert_eq!(0, fixture.vterm.scrollback_rows().count());
 
-        // reset clears the screen (among other things) and store
-        // the screen content into scrollback.
+        // reset clears the screen and clears scrollback from Scrolline(0)
+        // when there has never been any prompt.
         fixture.handler().reset_state();
 
-        // the three screen lines are now in scrollback
         let vterm = &mut fixture.vterm;
-        assert_eq!(3, vterm.scrollback_row_count());
+        assert_eq!(0, vterm.scrollback_row_count());
+        assert_eq!(0, vterm.grid().history_size());
+        assert_eq!(Scrolline(3), vterm.scrolline_at_screen_top());
+        for line in 0..=vterm.bottommost_line().0 {
+            assert!(vterm.grid()[Line(line)].is_clear());
+        }
+
         assert_eq!(
-            vec!["line 1", "line 2", "line 3"],
+            vec![
+                VTermChange::ClearScrollback(Scrolline(0)),
+                VTermChange::Reset
+            ],
+            vterm.collect_changes().unwrap()
+        );
+        assert_eq!(Vec::<VTermChange>::new(), vterm.collect_changes().unwrap());
+    }
+
+    #[test]
+    fn reset_preserves_scrollback_before_active_prompt() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07cmd");
+        fixture.process_bytes(b"\x1bc");
+
+        let vterm = &mut fixture.vterm;
+        assert_eq!(1, vterm.scrollback_row_count());
+        assert_eq!(
+            vec!["line 1"],
             vterm
                 .scrollback_rows()
                 .map(row_to_string)
                 .collect::<Vec<String>>()
         );
-
-        // the screen is clear
         assert_eq!(0, vterm.grid().history_size());
         for line in 0..=vterm.bottommost_line().0 {
             assert!(vterm.grid()[Line(line)].is_clear());
         }
 
-        assert_eq!(vec![VTermChange::Reset], vterm.collect_changes().unwrap());
-        assert_eq!(Vec::<VTermChange>::new(), vterm.collect_changes().unwrap());
+        assert_eq!(
+            vec![
+                VTermChange::ClearScrollback(Scrolline(1)),
+                VTermChange::Reset
+            ],
+            vterm.collect_changes().unwrap()
+        );
+        let prompt = fixture
+            .processor
+            .current_prompt()
+            .expect("prompt should be ended, not removed");
+        assert!(prompt.is_ended());
+        assert_eq!(prompt.end, Some(Scrolline(1)));
+    }
+
+    #[test]
+    fn reset_preserves_scrollback_before_ended_prompt() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.enable_scrollback();
+
+        fixture
+            .process_bytes(b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07reset\r\n\x1b]133;C\x07out");
+        fixture.process_bytes(b"\x1bc");
+
+        assert_eq!(
+            vec!["line 1", "$ reset"],
+            fixture
+                .vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![
+                VTermChange::ClearScrollback(Scrolline(2)),
+                VTermChange::Reset
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // A subsequent clear scrollback after reset still respects the ended prompt limit.
+        fixture.process_bytes(b"\x1b[3J");
+        assert_eq!(
+            vec!["line 1", "$ reset"],
+            fixture
+                .vterm
+                .scrollback_rows()
+                .map(row_to_string)
+                .collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![VTermChange::ClearScrollback(Scrolline(2))],
+            fixture.vterm.collect_changes().unwrap()
+        );
     }
 
     #[test]
@@ -2525,7 +2856,10 @@ mod tests {
         }
 
         assert_eq!(
-            vec![VTermChange::ClearedScrollback, VTermChange::Reset],
+            vec![
+                VTermChange::ClearScrollback(Scrolline(0)),
+                VTermChange::Reset
+            ],
             vterm.collect_changes().unwrap()
         );
         assert_eq!(Vec::<VTermChange>::new(), vterm.collect_changes().unwrap());
@@ -2563,6 +2897,7 @@ mod tests {
                 VTermChange::ReportFocus(false),
                 VTermChange::AppCursor(false),
                 VTermChange::AppKeypad(false),
+                VTermChange::ClearScrollback(Scrolline(0)),
                 VTermChange::Reset,
             ],
             fixture.vterm.collect_changes().unwrap()
@@ -2626,7 +2961,7 @@ mod tests {
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
         assert_eq!(Scrolline(3), fixture.vterm.scrolline_at_screen_top());
 
-        fixture.vterm.clear_scrollback();
+        fixture.vterm.clear_scrollback(Scrolline(0));
         assert_eq!(Scrolline(3), fixture.vterm.base_scrolline());
         assert_eq!(Scrolline(3), fixture.vterm.scrolline_at_screen_top());
 
@@ -2823,7 +3158,7 @@ mod tests {
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
         let vterm = &mut fixture.vterm;
-        vterm.clear_scrollback();
+        vterm.clear_scrollback(Scrolline(0));
 
         assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(0)));
         assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(1)));
@@ -3157,7 +3492,7 @@ mod tests {
         let mut fixture = Fixture::setup();
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
-        fixture.vterm.clear_scrollback();
+        fixture.vterm.clear_scrollback(Scrolline(0));
 
         let vterm = &fixture.vterm;
         assert_eq!(Scrolline(3), vterm.base_scrolline());

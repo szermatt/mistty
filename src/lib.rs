@@ -316,7 +316,7 @@ fn mouse_seq<'a>(
         &mut term.vterm,
         term.processor
             .current_prompt()
-            .map(|p| p.options.click_events)
+            .map(|p| p.is_active() && p.options.click_events)
             .unwrap_or(false),
         action,
         button,

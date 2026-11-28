@@ -160,7 +160,9 @@ pub(crate) struct PromptDetector {
     /// Add new prompts using PromptDetector::push.
     changes: Vec<PromptChange>,
 
-    /// Current prompt
+    /// Current prompt.
+    ///
+    /// May be inactive. Check Prompt.end.
     current: Option<Prompt>,
 }
 
@@ -168,8 +170,19 @@ pub(crate) struct PromptDetector {
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Prompt {
     pub(crate) start: Scrolline,
+    pub(crate) end: Option<Scrolline>,
     pub(crate) source: PromptSource,
     pub(crate) options: PromptOptions,
+}
+
+impl Prompt {
+    pub(crate) fn is_active(&self) -> bool {
+        self.end.is_none()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.end.is_some()
+    }
 }
 
 impl PromptDetector {
@@ -187,6 +200,10 @@ impl PromptDetector {
         self.current.as_ref()
     }
 
+    pub(crate) fn has_active_prompt(&self) -> bool {
+        self.current.as_ref().is_some_and(|p| p.is_active())
+    }
+
     /// Return the prompts that were detected since last collected.
     pub(crate) fn collect(&mut self) -> Vec<PromptChange> {
         std::mem::take(&mut self.changes)
@@ -198,7 +215,7 @@ impl PromptDetector {
     /// The change will *not* be reported in the next call to
     /// [PromptDetector::collect].
     pub(crate) fn start_regexp_prompt(&mut self, vterm: &mut VTerm, start: Scrolline) -> bool {
-        if self.current.is_some() {
+        if self.has_active_prompt() {
             return false;
         }
 
@@ -212,8 +229,12 @@ impl PromptDetector {
     /// The change will *not* be reported in the next call to
     /// [PromptDetector::collect].
     pub(crate) fn end_regexp_prompt(&mut self, vterm: &mut VTerm) {
-        if let Some(prompt) = self.current.take_if(|p| p.source == PromptSource::Regexp) {
-            vterm.track_modifications_above(prompt.start + 1);
+        if let Some(prompt) = &mut self.current {
+            if prompt.source == PromptSource::Regexp && prompt.is_active() {
+                let end = prompt.start + 1;
+                prompt.end = Some(end);
+                vterm.track_modifications_above(end);
+            }
         }
     }
 
@@ -327,7 +348,7 @@ impl PromptDetector {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
-        if self.current.is_some() {
+        if self.has_active_prompt() {
             self.update_prompt(PromptOptions {
                 user_input_start: Some(vterm.scrolline_position_at_cursor()),
                 ..PromptOptions::default()
@@ -337,7 +358,7 @@ impl PromptDetector {
 
     /// Set the command-line of a prompt, decoded and satinized by the shell.
     pub(crate) fn osc_133_cmdline(&mut self, cmdline: &str) {
-        if self.current.is_some()
+        if self.has_active_prompt()
             && let Ok(cmdline) = percent_encoding::percent_decode_str(cmdline).decode_utf8()
         {
             self.update_prompt(PromptOptions {
@@ -367,7 +388,13 @@ impl PromptDetector {
     }
 
     fn report_prompt(&mut self, vterm: &mut VTerm, source: PromptSource, start: Scrolline) {
+        self.current.take_if(|p| p.is_ended());
         match &mut self.current {
+            None => {
+                // Create new
+                self.set_current(vterm, source, start);
+                self.push(PromptChange::Start(source, start));
+            }
             Some(current) if current.source < source => {
                 // Overwrite
                 current.source = source;
@@ -381,11 +408,6 @@ impl PromptDetector {
                 self.set_current(vterm, source, start);
                 self.push(PromptChange::Start(source, start));
             }
-            None => {
-                // Create new
-                self.set_current(vterm, source, start);
-                self.push(PromptChange::Start(source, start));
-            }
             _ => {} // Ignore
         }
     }
@@ -394,23 +416,30 @@ impl PromptDetector {
         self.current = Some(Prompt {
             source,
             start,
+            end: None,
             options: PromptOptions::default(),
         });
         vterm.track_modifications_above(start);
     }
 
     fn update_prompt(&mut self, options: PromptOptions) {
-        if let Some(current) = &mut self.current {
+        if let Some(current) = &mut self.current
+            && current.is_active()
+        {
             current.options.apply(&options);
             self.push(PromptChange::Update(options));
         }
     }
 
     fn end_prompt(&mut self, vterm: &mut VTerm, source: PromptSource, mut end: Scrolline) {
-        if let Some(prompt) = self.current.take_if(|p| p.source == source) {
+        if let Some(prompt) = &mut self.current
+            && prompt.is_active()
+            && prompt.source == source
+        {
             if prompt.start == end {
                 end += 1;
             }
+            prompt.end = Some(end);
             self.push(PromptChange::End(end));
             vterm.track_modifications_above(end);
         }
@@ -418,7 +447,10 @@ impl PromptDetector {
 
     /// End any active prompt. This is called when the terminal is reset.
     pub(crate) fn reset(&mut self, end: Scrolline) {
-        if self.current.take().is_some() {
+        if let Some(prompt) = &mut self.current
+            && prompt.is_active()
+        {
+            prompt.end = Some(end);
             self.push(PromptChange::End(end));
         }
     }
@@ -865,7 +897,13 @@ mod tests {
         );
 
         fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07echo ok\r\n\x1b]133;D\x07");
-        assert_eq!(None, fixture.processor.current_prompt());
+        let ended = fixture
+            .processor
+            .current_prompt()
+            .expect("ended prompt should be kept");
+        assert!(ended.is_ended());
+        assert!(!ended.is_active());
+        assert_eq!(ended.end, Some(Scrolline(1)));
         assert_eq!(
             vec![
                 PromptChange::Update(PromptOptions {
@@ -1124,11 +1162,75 @@ mod tests {
         assert_eq!(detector.current_prompt().unwrap().start, Scrolline(5));
 
         detector.end_regexp_prompt(&mut fixture.vterm);
-        assert_eq!(None, detector.current_prompt());
+        let ended = detector
+            .current_prompt()
+            .expect("ended regexp prompt should be kept");
+        assert!(ended.is_ended());
+        assert!(!ended.is_active());
+        assert_eq!(ended.start, Scrolline(5));
+        assert_eq!(ended.end, Some(Scrolline(6)));
         assert_eq!(Vec::<PromptChange>::new(), detector.collect());
 
         assert!(detector.start_regexp_prompt(&mut fixture.vterm, Scrolline(10)));
-        assert_eq!(detector.current_prompt().unwrap().start, Scrolline(10));
+        let current = detector.current_prompt().unwrap();
+        assert!(current.is_active());
+        assert_eq!(current.start, Scrolline(10));
+    }
+
+    #[test]
+    fn reset_with_ended_prompt() {
+        let mut fixture = Fixture::setup();
+        let mut detector = PromptDetector::new();
+
+        fixture.process_bytes(b"one\r\n");
+        fixture.process_bytes(b"> ");
+
+        detector.osc133_prompt_start(&mut fixture.vterm, false);
+        assert_eq!(
+            vec![PromptChange::Start(PromptSource::Osc133, Scrolline(1))],
+            detector.collect()
+        );
+        fixture.process_bytes(b"echo ok\r\n");
+
+        detector.osc133_command_end(&mut fixture.vterm);
+        assert_eq!(vec![PromptChange::End(Scrolline(2))], detector.collect());
+
+        detector.reset(Scrolline(10));
+        let prompt = detector
+            .current_prompt()
+            .expect("ended prompt should be kept after reset");
+        assert!(prompt.is_ended());
+        assert_eq!(prompt.end, Some(Scrolline(2)));
+        assert_eq!(Vec::<PromptChange>::new(), detector.collect());
+    }
+
+    #[test]
+    fn reset_with_no_prompt() {
+        let mut detector = PromptDetector::new();
+
+        detector.reset(Scrolline(3));
+        assert_eq!(None, detector.current_prompt());
+        assert_eq!(Vec::<PromptChange>::new(), detector.collect());
+    }
+
+    #[test]
+    fn reset_with_active_prompt() {
+        let mut fixture = Fixture::setup();
+        let mut detector = PromptDetector::new();
+
+        detector.osc133_prompt_start(&mut fixture.vterm, false);
+        assert_eq!(
+            vec![PromptChange::Start(PromptSource::Osc133, Scrolline(0))],
+            detector.collect()
+        );
+        detector.reset(Scrolline(4));
+        let prompt = detector
+            .current_prompt()
+            .expect("ended prompt should be kept after reset");
+        // prompt should be ended be reset
+        assert!(prompt.is_ended());
+        assert_eq!(prompt.end, Some(Scrolline(4)));
+        assert_eq!(vec![PromptChange::End(Scrolline(4))], detector.collect());
     }
 
     #[test]

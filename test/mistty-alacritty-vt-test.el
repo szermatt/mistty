@@ -1945,7 +1945,30 @@
 
     (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n")
     (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset.")
-    (should (equal '((reset))
+    (should (equal '((clear-scrollback . 0) (reset))
+                   (mistty-alacritty-vt-collect-changes vterm)))
+
+    (ert-with-test-buffer ()
+      (goto-char (point-min))
+      (let ((screen-top (car (mistty-alacritty-vt-render vterm cursor 0))))
+        (should (equal
+                 "<>reset."
+                 (mistty-test-content :show screen-top)))))))
+
+(mistty-deftest mistty-alacritty-vt-render-scrollback-after-reset-with-prompt
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-enable-scrollback vterm)
+
+    (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n")
+    (mistty-alacritty-vt-process-bytes vterm "\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
+    (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset.")
+    (should (equal '((start-prompt osc133 1 nil)
+                     (update-prompt :user-input-start (1 . 2))
+                     (end-prompt 2)
+                     (clear-scrollback . 2)
+                     (reset))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
     (ert-with-test-buffer ()
@@ -1954,9 +1977,9 @@
         (should (equal
                  (concat
                   "Baa, baa, black sheep\n"
-                  "have you any wool?\n"
+                  "$ cmd\n"
                   "<>reset.")
-                  (mistty-test-content :show screen-top)))))))
+                 (mistty-test-content :show screen-top)))))))
 
 (mistty-deftest mistty-alacritty-vt-report-toggle-kkp
                 (:features mistty-alacritty-vt :shell none)
@@ -2287,7 +2310,7 @@
         expected
         (mistty-alacritty-vt-mouse-seq vterm action button mods x y))))))
 
-(mistty-deftest mistty-alacritty-vt-disallow-clearing-scrollback
+(mistty-deftest mistty-alacritty-vt-disallow-clearing-scrollback-no-prompt
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 '(:allow-clearing-scrollback nil))))
     (mistty-alacritty-vt-enable-scrollback vterm)
@@ -2299,35 +2322,70 @@
 
     (should (equal 11 (mistty-alacritty-vt-scrollback-line-count vterm)))
 
-    ;; clear scrollback is ignored because options is 1
+    ;; without any prompt, clear scrollback clears from scrolline 0
     (should (equal nil (mistty-alacritty-vt-process-bytes vterm "\e[3J")))
-    (should (equal 11 (mistty-alacritty-vt-scrollback-line-count vterm)))
-    (should (equal nil (mistty-alacritty-vt-collect-changes vterm)))))
+    (should (equal 0 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (should (equal '((clear-scrollback . 0))
+                   (mistty-alacritty-vt-collect-changes vterm)))))
+
+(mistty-deftest mistty-alacritty-vt-disallow-clearing-scrollback-active-prompt
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 '(:allow-clearing-scrollback nil))))
+    (mistty-alacritty-vt-enable-scrollback vterm)
+
+    ;; 3 lines before active prompt at scrolline 3
+    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n2\r\n\e]133;A\a$ \e]133;B\a")
+    (dotimes (i 15)
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i)))
+    (mistty-alacritty-vt-collect-changes vterm)
+
+    (should (equal 9 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (mistty-alacritty-vt-process-bytes vterm "\e[3J")
+    (should (equal 3 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (should (equal '((clear-scrollback . 3))
+                   (mistty-alacritty-vt-collect-changes vterm)))))
+
+(mistty-deftest mistty-alacritty-vt-disallow-clearing-scrollback-ended-prompt
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 '(:allow-clearing-scrollback nil))))
+    (mistty-alacritty-vt-enable-scrollback vterm)
+
+    ;; 2 lines before prompt, prompt at scrolline 2, ended at scrolline 3
+    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
+    (dotimes (i 15)
+      (mistty-alacritty-vt-process-bytes vterm (format "out %d\r\n" i)))
+    (mistty-alacritty-vt-collect-changes vterm)
+
+    (should (equal 9 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (mistty-alacritty-vt-process-bytes vterm "\e[3J")
+    (should (equal 3 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (should (equal '((clear-scrollback . 3))
+                   (mistty-alacritty-vt-collect-changes vterm)))))
 
 (mistty-deftest mistty-alacritty-vt-allow-clearing-scrollback
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 '(:allow-clearing-scrollback t))))
     (mistty-alacritty-vt-enable-scrollback vterm)
 
-    ;; fill the screen and scrollback
-    (mistty-alacritty-vt-process-bytes vterm "\r0")
-    (dotimes (i 20)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i))))
+    ;; fill the screen and scrollback (including a prompt)
+    (mistty-alacritty-vt-process-bytes vterm "\r0\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
+    (dotimes (i 19)
+      (mistty-alacritty-vt-process-bytes vterm (format "%d\r\n" (+ i 2))))
+    (mistty-alacritty-vt-collect-changes vterm)
 
-    (should (equal 11 (mistty-alacritty-vt-scrollback-line-count vterm)))
+    (should (equal 12 (mistty-alacritty-vt-scrollback-line-count vterm)))
 
-    ;; clear scrollback is applied because options is set
-    (should (equal nil (mistty-alacritty-vt-collect-changes vterm)))
+    ;; clear scrollback clears everything from 0 because option is set
     (mistty-alacritty-vt-process-bytes vterm "\e[3J")
     (should (equal 0 (mistty-alacritty-vt-scrollback-line-count vterm)))
-    (should (equal '((cleared-scrollback))
+    (should (equal '((clear-scrollback . 0))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render vterm cursor 0)
         (should
-         (equal "11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n"
+         (equal "12\n13\n14\n15\n16\n17\n18\n19\n20\n\n"
                 (mistty-test-content :trim nil)))))))
 
 (mistty-deftest mistty-alacritty-vt-mode-alist

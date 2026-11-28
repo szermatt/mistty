@@ -1110,6 +1110,56 @@
    (equal "$ echo one\none\n$ printf '\\e[H\\e[2J'\n$ echo two\ntwo\n$"
           (mistty-test-content))))
 
+(mistty-deftest mistty-test-clear-scrollback-to-ended-prompt/alacritty (:type alacritty)
+  (mistty-send-text "echo one")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "seq 1 30; read -p .. -n 1; printf \"$(seq 31 60)\\e[H\\e[2J\\e[3Jafter clear\\n\"")
+  (mistty-send-command)
+  (mistty-wait-for-output :str "30\n..")
+  ;; make sure first seq output has been rendered before clearing, so
+  ;; we test the clearing of lines that have been rendered and lines
+  ;; that have been kept in vterm history.
+  (mistty--send-string mistty-proc ".")
+  (mistty-wait-for-output :str "after clear\n$ ")
+  (should
+   (equal (concat "$ echo one\n"
+                  "one\n"
+                  "$ seq 1 30; read -p .. -n 1; printf \"$(seq 31 60)\\e[H\\e[2J\\e[3Jafter clear\\n\"\n"
+                  "after clear\n"
+                  "$")
+          (mistty-test-content))))
+
+(mistty-deftest mistty-test-reset-clears-scrollback-to-ended-prompt/alacritty (:type alacritty)
+  (mistty-send-text "echo one")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "seq 1 30; read -p .. -n 1; printf \"$(seq 31 60)\\ecafter reset\\n\"")
+  (mistty-send-command)
+  (mistty-wait-for-output :str "30\n..")
+  ;; make sure first seq output has been rendered before reseting
+  (mistty--send-string mistty-proc ".")
+  (mistty-wait-for-output :str "after reset\n$ ")
+  (should
+   (equal (concat "$ echo one\n"
+                  "one\n"
+                  "$ seq 1 30; read -p .. -n 1; printf \"$(seq 31 60)\\ecafter reset\\n\"\n"
+                  "after reset\n"
+                  "$")
+          (mistty-test-content))))
+
+(mistty-deftest mistty-test-reset-keeps-scrollback/eterm (:type eterm)
+  (mistty-send-text "echo one")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "printf 'before reset\\n\\ecafter reset\\n'")
+  (mistty-send-and-wait-for-prompt)
+  (should
+   (equal (concat "$ echo one\n"
+                  "one\n"
+                  "$ printf 'before reset\\n\\ecafter reset\\n'\n"
+                  "before reset\n"
+                  "after reset\n"
+                  "$")
+          (mistty-test-content))))
+
 (mistty-deftest mistty-test-scrolls-window-after-clear
     (:shell zsh :selected t :turtles t :type all :slow t)
   (mistty-send-text "echo one")
@@ -1787,10 +1837,13 @@
                   (mistty-test-find-p "hello" start))))))
     (mistty-wait-for-output :str "$ " :start start)
 
-    (should (equal (concat "read> hello\n"
-                           "will reset\n"
-                           "reset done\n"
-                           "$")
+    (should (equal (if (eq 'alacritty mistty-terminal-type)
+                       (concat "reset done\n"
+                               "$")
+                     (concat "read> hello\n"
+                             "will reset\n"
+                             "reset done\n"
+                             "$"))
                    (mistty-test-content :start start)))
     ;; note: bar is lost as the replay was cancelled by the reset
     ;; triggered by the \n after foo. Make sure that inhibit-refresh

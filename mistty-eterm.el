@@ -1562,7 +1562,6 @@ Everything else is ignored."
 This function clears scrollback still stored in TERM's process buffer
 and then call FUNC to clear scrollback stored in the work buffer."
   (mistty--with-live-buffer (mistty--term-eterm-buf term)
-    (mistty-log "=== CLEAR SCROLLBACK (eterm) %s" mistty-allow-clearing-scrollback)
     (when mistty-allow-clearing-scrollback
       (mistty-log "CLEAR SCROLLBACK (eterm)")
       (when (> term-home-marker (point-min))

@@ -150,16 +150,18 @@ impl ToggleProperty {
 }
 
 /// Write scrollback lines to the current buffer.
-pub(crate) fn write_scrollback<'a>(
+fn write_scrollback<'a>(
     env: &Env,
     term: &'a VTerm,
     iter: impl Iterator<Item = &'a Row<Cell>>,
 ) -> Result<usize> {
-    if term.scrollback_row_count() == 0 {
+    assert!(!term.mode().intersects(TermMode::ALT_SCREEN));
+
+    if term.grid().history_size() == 0 {
         return Ok(0);
     }
     let mut as_string =
-        String::with_capacity(term.scrollback_row_count() * (term.grid().last_column().0 * 2 + 1));
+        String::with_capacity(term.grid().history_size() * (term.grid().last_column().0 * 2 + 1));
     let origin = BufferPos::point(env)?;
     let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
     let mut pos = origin;
@@ -195,13 +197,17 @@ pub(crate) fn render<'a>(
 ) -> Result<Value<'a>> {
     let screen_top = vterm.scrolline_at_screen_top();
     if skip_above < screen_top {
-        write_scrollback(
-            env,
-            vterm,
-            vterm
-                .scrolline_range(max(vterm.base_scrolline(), skip_above), screen_top)
-                .map(|(_, row)| row),
-        )?;
+        vterm.with_main_screen(|vterm| -> Result<()> {
+            write_scrollback(
+                env,
+                vterm,
+                vterm
+                    .scrolline_range(max(vterm.base_scrolline(), skip_above), screen_top)
+                    .map(|(_, row)| row),
+            )?;
+
+            Ok(())
+        })?;
     }
 
     let mut render = if vterm.mode().contains(TermMode::ALT_SCREEN) {
@@ -211,6 +217,8 @@ pub(crate) fn render<'a>(
         render
     } else {
         let first_line = if skip_above <= screen_top {
+            // first line may be in history if the screen starts with
+            // a continuation line.
             vterm
                 .terminal_line_for_scrolline(screen_top)
                 .unwrap_or(Line(0))

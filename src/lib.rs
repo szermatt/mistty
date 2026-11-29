@@ -15,6 +15,7 @@ use crate::{
     types::Scrolline,
     vterm::{VTerm, VTermOptions, VTermProcessor},
 };
+use alacritty_terminal::grid::Dimensions;
 use emacs::{Env, IntoLisp, Result, Value, Vector, defun};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -91,7 +92,7 @@ fn update_options(term: &mut VTermFacade, options_plist: Value<'_>) -> Result<()
 
 /// Return the scrolline that correspond to the top of the screen.
 #[defun]
-fn scrolline_at_screen_top(term: &VTermFacade) -> Result<Scrolline> {
+fn scrolline_at_screen_top(term: &mut VTermFacade) -> Result<Scrolline> {
     Ok(term.vterm.scrolline_at_screen_top())
 }
 
@@ -237,8 +238,8 @@ fn detect_dead_spaces_after_insert(
 
 /// Return the number of terminal lines in the scrollback.
 #[defun]
-fn scrollback_line_count(term: &VTermFacade) -> Result<usize> {
-    Ok(term.vterm.scrollback_row_count())
+fn scrollback_line_count(term: &mut VTermFacade) -> Result<usize> {
+    Ok(term.vterm.with_main_screen(|v| v.grid().history_size()))
 }
 
 /// Remove everything but the beginning of the first scrolline from

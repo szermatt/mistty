@@ -525,7 +525,12 @@ impl VTerm {
     ///
     /// If there's no corresponding line on the terminal or in the
     /// history, return None.
+    ///
+    /// Panics if called in ALT_SCREEN mode, as the result wouldn't
+    /// make sense.
     pub(crate) fn terminal_line_for_scrolline(&self, scrolline: Scrolline) -> Option<Line> {
+        assert!(!self.mode().intersects(TermMode::ALT_SCREEN));
+
         if scrolline < self.base_scrolline {
             return None;
         }

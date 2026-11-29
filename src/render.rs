@@ -397,7 +397,7 @@ impl<'a> Render<'a> {
         let mut as_string =
             String::with_capacity((end.0 - beg.0) as usize * (grid.last_column().0 + 1));
         let mut pos = origin;
-        for (line, row) in self.term.row_range(beg, end) {
+        for (line, row) in grid.ranged_iter(beg, end) {
             let last_written = last_written_cell(row).map(|c| c + 1);
             let end_col = if line == cursor_point.line
                 && last_written.is_none_or(|v| v < cursor_point.column)

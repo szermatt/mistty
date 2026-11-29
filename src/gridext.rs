@@ -16,6 +16,9 @@ pub(crate) trait GridExt {
     /// Iterate through all the rows of the terminal screen.
     fn screen_iter(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)>;
 
+    /// Iterate through all the rows, including history and terminal screen.
+    fn iter(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)>;
+
     /// Iterate through lines within `[start, end)`;
     fn ranged_iter(
         &self,
@@ -34,6 +37,10 @@ impl GridExt for Grid<Cell> {
 
     fn screen_iter(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
         self.ranged_iter(Line(0), self.bottommost_line() + 1)
+    }
+
+    fn iter(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
+        self.ranged_iter(self.topmost_line(), self.bottommost_line() + 1)
     }
 
     fn ranged_iter(

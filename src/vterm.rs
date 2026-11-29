@@ -506,8 +506,8 @@ impl VTerm {
                 this.base_scrolline + grid.count_scrollines(grid.topmost_line(), cursor.line);
 
             let top_line = grid.topmost_line();
-            let wrapped_lines = this
-                .row_range(top_line, cursor.line)
+            let wrapped_lines = grid
+                .ranged_iter(top_line, cursor.line)
                 .rev()
                 .take_while(|(_, row)| row.is_wrapped())
                 .count();
@@ -535,7 +535,7 @@ impl VTerm {
             return None;
         }
         let mut current = self.base_scrolline();
-        for (line, row) in self.all_rows() {
+        for (line, row) in self.grid().iter() {
             if current == scrolline {
                 return Some(line);
             }
@@ -676,30 +676,6 @@ impl VTerm {
         }
     }
 
-    /// Return all rows, from scrollback to the end of the screen.
-    fn all_rows(&self) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
-        self.grid()
-            .ranged_iter(self.grid().topmost_line(), self.bottommost_line() + 1)
-    }
-
-    /// Return a subset of the rows.
-    ///
-    /// This includes rows in scrollback as well as rows on the screen.
-    ///
-    /// Panics if given invalid or out-of-bounds `start` and `end`.
-    pub(crate) fn row_range(
-        &self,
-        start: Line,
-        end: Line,
-    ) -> impl DoubleEndedIterator<Item = (Line, &Row<Cell>)> {
-        assert!(start <= end, "Invalid row range {start} > {end}");
-        assert!(
-            start >= self.grid().topmost_line(),
-            "Invalid row range {start} too low"
-        );
-        self.grid().ranged_iter(start, end)
-    }
-
     /// Return lines within the given scrolline ranges.
     ///
     /// Panics if given invalid or out-of-bounds `start` and `end`.
@@ -715,7 +691,8 @@ impl VTerm {
         );
 
         let mut cur = self.base_scrolline();
-        self.all_rows()
+        self.grid()
+            .iter()
             .map(move |(l, r)| {
                 let sl = cur;
                 if !r.is_wrapped() {
@@ -2780,180 +2757,6 @@ mod tests {
             Some(Line(0)),
             vterm.terminal_line_for_scrolline(Scrolline(2))
         );
-    }
-
-    #[test]
-    fn row_range_screen() {
-        let mut fixture = Fixture::setup();
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3");
-
-        let vterm = &fixture.vterm;
-        assert_eq!(
-            vec![
-                (Line(0), "line 1".to_string()),
-                (Line(1), "line 2".to_string()),
-            ],
-            vterm
-                .row_range(Line(0), Line(2))
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            vec![(Line(1), "line 2".to_string())],
-            vterm
-                .row_range(Line(1), Line(2))
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn row_range_scrollback() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-
-        fixture.process_bytes(
-            b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\n",
-        );
-
-        let vterm = &fixture.vterm;
-        // Scrollback has 5 lines: -5 to -1.
-        assert_eq!(
-            vec![
-                (Line(-5), "line 1".to_string()),
-                (Line(-4), "line 2".to_string()),
-            ],
-            vterm
-                .row_range(Line(-5), Line(-3))
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            vec![
-                (Line(-4), "line 2".to_string()),
-                (Line(-5), "line 1".to_string()),
-            ],
-            vterm
-                .row_range(Line(-5), Line(-3))
-                .rev()
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            vec![
-                (Line(-3), "line 3".to_string()),
-                (Line(-2), "line 4".to_string()),
-                (Line(-1), "line 5".to_string()),
-            ],
-            vterm
-                .row_range(Line(-3), Line(0))
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            vec![
-                (Line(-1), "line 5".to_string()),
-                (Line(-2), "line 4".to_string()),
-                (Line(-3), "line 3".to_string()),
-            ],
-            vterm
-                .row_range(Line(-3), Line(0))
-                .rev()
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn row_range_spanning_scrollback_and_screen() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-
-        fixture.process_bytes(
-            b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\n",
-        );
-
-        let vterm = &fixture.vterm;
-        assert_eq!(
-            vec![
-                (Line(-2), "line 4".to_string()),
-                (Line(-1), "line 5".to_string()),
-                (Line(0), "line 6".to_string()),
-                (Line(1), "line 7".to_string()),
-            ],
-            vterm
-                .row_range(Line(-2), Line(2))
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            vec![
-                (Line(1), "line 7".to_string()),
-                (Line(0), "line 6".to_string()),
-                (Line(-1), "line 5".to_string()),
-                (Line(-2), "line 4".to_string()),
-            ],
-            vterm
-                .row_range(Line(-2), Line(2))
-                .rev()
-                .map(|(l, r)| (l, row_to_string(r)))
-                .collect::<Vec<_>>()
-        );
-        let forward: Vec<_> = vterm
-            .all_rows()
-            .map(|(l, r)| (l, row_to_string(r)))
-            .collect();
-        let mut backward: Vec<_> = vterm
-            .all_rows()
-            .rev()
-            .map(|(l, r)| (l, row_to_string(r)))
-            .collect();
-        backward.reverse();
-        assert_eq!(forward, backward);
-    }
-
-    #[test]
-    fn row_range_empty() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
-
-        let vterm = &fixture.vterm;
-        assert_eq!(0, vterm.row_range(Line(1), Line(1)).count());
-        assert_eq!(0, vterm.row_range(Line(-2), Line(-2)).count());
-    }
-
-    #[test]
-    #[should_panic]
-    fn row_range_inverted() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
-
-        let vterm = &fixture.vterm;
-        vterm.row_range(Line(2), Line(-1)).count();
-    }
-
-    #[test]
-    #[should_panic]
-    fn row_range_out_of_bounds_upper() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
-
-        let vterm = &fixture.vterm;
-        vterm.row_range(Line(0), Line(100)).count();
-    }
-
-    #[test]
-    #[should_panic]
-    fn row_range_out_of_bounds_lower() {
-        let mut fixture = Fixture::setup();
-        fixture.vterm.enable_scrollback();
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
-
-        let vterm = &fixture.vterm;
-        vterm.row_range(Line(-100), Line(1)).count();
     }
 
     #[test]

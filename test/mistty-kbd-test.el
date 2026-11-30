@@ -166,3 +166,12 @@
   (let ((mistty-exit-capture-keyboard-key "C-c t")
         (mistty--send-function #'ignore))
     (should-error (mistty-capture-keyboard) :type 'user-error)))
+
+(ert-deftest mistty-kbd-translation-keymap ()
+  (let* ((mistty--translate-key-function #'mistty-test-translate-key)
+         (map (copy-keymap mistty-translation-keymap))
+         (mistty-translation-keymap map))
+
+    (should (equal "\C-n" (mistty-translate-key (kbd "C-n") 1)))
+    (define-key map (kbd "C-n") (kbd "<down>"))
+    (should (equal "\eOB" (mistty-translate-key (kbd "C-n") 1)))))

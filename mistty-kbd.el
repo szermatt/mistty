@@ -25,14 +25,43 @@
 
 (defvar mistty-translation-keymap
   (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "<backtab>") (kbd "S-<tab>"))
+
+    map)
+  "Translation applied to input keys by `mistty-send-key'.
+
+This map allows changing keys sent by `mistty-send-key', depending on
+the current key that was pressed to some other key.
+
+You could, for example, map control keys to arrow keys in terminal with
+something like the following:
+
+  (use-package mistty
+    :bind (:map mistty-translation-keymap
+           (\"C-p\" . [down])
+           (\"C-n\" . [up])
+           (\"C-b\" . [left])
+           (\"C-f\" . [right])))
+
+This is applied after `mistty--terminal-translation-keymap' so if you map
+a key to C-i it will be output as Control i and not TAB. TAB in this
+context is always <tab>. The same goes for C-m and RET.
+
+The translated key must be something that MisTTY knows how to transform
+into terminal sequences.")
+
+(defvar mistty--terminal-translation-keymap
+  (let ((map (make-sparse-keymap)))
     (define-key map (kbd "ESC") (kbd "<escape>"))
     (define-key map (kbd "RET") (kbd "<return>")) ;; a.k.a. C-m
     (define-key map (kbd "TAB") (kbd "<tab>")) ;; a.k.a. C-i
     (define-key map (kbd "DEL") (kbd "<backspace>"))
-    (define-key map (kbd "<backtab>") (kbd "S-<tab>"))
 
     map)
   "Translation applied to input keys by `mistty-send-key' on terminals.
+
+This translation table only applies when the current Emacs frame is a
+terminal. Add general translations to `mistty-translation-map'.
 
 This map standardize some terminal-based or historical keyboard
 bindings, such as ESC, RET and <backtab> so that further translation can
@@ -51,7 +80,10 @@ gets to this keymap.")
 
 This map can be used to customize the byte sequences returned by
 `mistty-send-key'. Any mapping added here overrides the default key
-sequences for the current terminal type.")
+sequences for the current terminal type.
+
+Depending on what you want to do, you might prefer to make Emacs key to
+Emacs keys with `mistty-translation-keymap'.")
 
 (defvar mistty-start-capture-keyboard-hook nil
   "Hooks run when `mistty-capture-keyboard' starts.
@@ -218,7 +250,8 @@ failing."
       ((and `[?\e ,c] (guard (characterp c)))
        (setq key (vector (logior c #x8000000)))))
     (unless (display-graphic-p)
-      (setq key (or (lookup-key mistty-translation-keymap key) key)))
+      (setq key (or (lookup-key mistty--terminal-translation-keymap key) key)))
+    (setq key (or (lookup-key mistty-translation-keymap key) key))
 
     (or (funcall mistty--translate-key-function key n)
         (if noerror

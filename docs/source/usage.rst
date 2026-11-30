@@ -432,7 +432,9 @@ specific mode, bind these keys in one of the map described above to
 The following commands are useful for sending key sequences to the
 current shell or terminal program:
 
-.. index:: pair: command; mistty-send-key
+.. index::
+   pair: command; mistty-send-key
+   pair: variable; mistty-translation-map
 
 **mistty-send-key** : command
     This command, when called interactively, forwards the key from
@@ -452,8 +454,31 @@ current shell or terminal program:
     To have the key available in both the scrollback and terminal
     zones, bind it to `mistty-mode-map` instead.
 
-    You can also send arbitrary keys to `mistty-send-key`. For
-    example:
+    If you would like to send arbitrary keys to the terminal, bind
+    them to `mistty-send-key` and add a mapping to
+    `mistty-translation-map` You can also send arbitrary keys to
+    `mistty-send-key`. For example if you wanted to send arrow keys to
+    the terminal when you press the movement control keys on Emacs on
+    special prompts as well as in fullscreen mode, you could do it
+    like that:
+
+    .. code-block:: elisp
+
+      (use-package mistty
+        :bind (:map mistty-special-prompt-map
+                  ("C-n" . mistty-send-key)
+                  ("C-p" . mistty-send-key)
+                  ("C-b" . mistty-send-key)
+                  ("C-f" . mistty-send-key)
+               :map mistty-translation-keymap
+                  ("C-p" . [down])
+                  ("C-n" . [up])
+                  ("C-b" . [left])
+                  ("C-f" . [right])))
+
+    You can also define custom commands that do arbitrary mapping, and
+    bind them in both `mistty-special-prompt-map` and
+    `mistty-fullscreen-mode-map`.
 
     .. code-block:: elisp
 

@@ -120,13 +120,10 @@ fn disable_scrollback(term: &mut VTermFacade) -> Result<()> {
 /// May return negative lines, if the scrolline is within scrollback.
 /// May return nil if scrolline is outside the screen and the
 /// scrollback data that's still kept in memory.
-///
-/// Must not be called while in fullscreen mode (alt screen) as
-/// terminal lines cannot be related to scrollines in that mode.
 #[defun]
 fn terminal_line_for_scrolline<'a>(
     env: &'a Env,
-    term: &VTermFacade,
+    term: &mut VTermFacade,
     scrolline: usize,
 ) -> Result<Value<'a>> {
     match term.vterm.terminal_line_for_scrolline(Scrolline(scrolline)) {

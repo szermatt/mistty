@@ -525,16 +525,19 @@ impl VTerm {
     ///
     /// If there's no corresponding line on the terminal or in the
     /// history, return None.
-    ///
-    /// Panics if called in ALT_SCREEN mode, as the result wouldn't
-    /// make sense.
-    pub(crate) fn terminal_line_for_scrolline(&self, scrolline: Scrolline) -> Option<Line> {
-        assert!(!self.mode().intersects(TermMode::ALT_SCREEN));
-
+    pub(crate) fn terminal_line_for_scrolline(&mut self, scrolline: Scrolline) -> Option<Line> {
         if scrolline < self.base_scrolline {
             return None;
         }
-        let mut current = self.base_scrolline();
+        let mut current = if !self.mode().intersects(TermMode::ALT_SCREEN) {
+            self.base_scrolline()
+        } else {
+            // In ALT_SCREEN mode, we just pretend the screen starts
+            // at scrolline_at_screen_top, which takes history into
+            // account, and count scrollines in the alt screen, even
+            // though they're not permanent scrolline.
+            self.scrolline_at_screen_top()
+        };
         for (line, row) in self.grid().iter() {
             if current == scrolline {
                 return Some(line);
@@ -2651,7 +2654,7 @@ mod tests {
         let mut fixture = Fixture::setup();
         fixture.process_bytes(b"line 1\r\nline 2\r\n");
 
-        let vterm = &fixture.vterm;
+        let vterm = &mut fixture.vterm;
         assert_eq!(
             Some(Line(0)),
             vterm.terminal_line_for_scrolline(Scrolline(0))
@@ -2676,7 +2679,7 @@ mod tests {
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
 
-        let vterm = &fixture.vterm;
+        let vterm = &mut fixture.vterm;
         assert_eq!(Scrolline(3), vterm.scrolline_at_screen_top_notalt());
         assert_eq!(
             Some(Line(-3)),
@@ -2721,6 +2724,92 @@ mod tests {
             Some(Line(0)),
             vterm.terminal_line_for_scrolline(Scrolline(3))
         );
+    }
+
+    #[test]
+    fn terminal_line_for_scrolline_in_alt_screen() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.process_bytes(b"\x1b[?1049halt 1\r\nalt 2\r\n");
+
+        let vterm = &mut fixture.vterm;
+        assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
+        assert_eq!(
+            Some(Line(0)),
+            vterm.terminal_line_for_scrolline(Scrolline(0))
+        );
+        assert_eq!(
+            Some(Line(1)),
+            vterm.terminal_line_for_scrolline(Scrolline(1))
+        );
+        assert_eq!(
+            Some(Line(2)),
+            vterm.terminal_line_for_scrolline(Scrolline(2))
+        );
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(3)));
+        assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
+    }
+
+    #[test]
+    fn terminal_line_for_scrolline_in_alt_screen_with_history() {
+        let mut fixture = Fixture::setup(); // 10x3
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        fixture.process_bytes(b"\x1b[?1049halt 1\r\nalt 2");
+
+        let vterm = &mut fixture.vterm;
+        assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
+        assert_eq!(Scrolline(3), vterm.scrolline_at_screen_top());
+
+        // Main screen history scrollines are not mapped while in alt screen.
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(0)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(1)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(2)));
+
+        // Alt screen lines start at scrolline_at_screen_top().
+        assert_eq!(
+            Some(Line(0)),
+            vterm.terminal_line_for_scrolline(Scrolline(3))
+        );
+        assert_eq!(
+            Some(Line(1)),
+            vterm.terminal_line_for_scrolline(Scrolline(4))
+        );
+        assert_eq!(
+            Some(Line(2)),
+            vterm.terminal_line_for_scrolline(Scrolline(5))
+        );
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(6)));
+        assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
+    }
+
+    #[test]
+    fn terminal_line_for_scrolline_in_alt_screen_with_wrapped_lines() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.resize(10, 4);
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        fixture.process_bytes(b"\x1b[?1049h\x1b[HA long line....\r\nalt 2");
+
+        let vterm = &mut fixture.vterm;
+        assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
+        assert_eq!(Scrolline(2), vterm.scrolline_at_screen_top());
+
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(1)));
+        assert_eq!(
+            Some(Line(0)),
+            vterm.terminal_line_for_scrolline(Scrolline(2))
+        );
+        assert_eq!(
+            Some(Line(2)),
+            vterm.terminal_line_for_scrolline(Scrolline(3))
+        );
+        assert_eq!(
+            Some(Line(3)),
+            vterm.terminal_line_for_scrolline(Scrolline(4))
+        );
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(5)));
     }
 
     #[test]

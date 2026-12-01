@@ -4055,7 +4055,10 @@ mode map override."
                    mistty-fullscreen-mode-map mistty-prompt-map))
                  (_ nil))))
     (mistty-log "Install overlay map %s [mode: %s, mouse: %s]"
-                map-id (mistty--secondary-mode) mistty--mouse-reporting)
+                map-id
+                (mistty--secondary-mode)
+                (when mistty--mouse-reporting
+                  mistty--mouse-reporting-requested))
 
     ;; report mouse clicks
     (when mistty--mouse-reporting

@@ -593,12 +593,14 @@ markers so as not to interfere with the terminal."
     (insert ", and select 'eterm as terminal type.")))
 
 (defun mistty--insert-install-instructions ()
+  "Insert instructions and buttons for installing the module."
   (insert "run ")
   (mistty--insert-install-button #'mistty-install-dwim)
   (insert ", or, to choose the installation method, ")
   (mistty--insert-install-button #'mistty-install))
 
 (defun mistty--insert-install-dir-note ()
+  "Insert a note about the module installation directory."
   (insert "Note that the module is installed into "
                (mistty--choose-install-dir)
                ". ")

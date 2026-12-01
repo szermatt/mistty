@@ -984,9 +984,7 @@ BUTTON is the number of the pressed button or nil.
 
 MODS are the event modifiers, as reported by `event-modifiers'.
 
-START-POS is the start position reported by the event.
-
-SYNC-POS is the position at which the terminal is synced. It's only
+START-POSN is the start position reported by the event.
 
 If MOVE-POSN is non-nil, it is the position of the mouse moved after EV
 happened. This is used to report drag events.

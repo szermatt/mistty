@@ -4077,7 +4077,7 @@ mode map override."
        (car maps)))))
 
 (defun mistty--update-track-mouse ()
-  "Set or unset `track-mouse', as appropriate."
+  "Set or unset variable `track-mouse', as appropriate."
   (if (and mistty--mouse-reporting
            (eq 'motion mistty--mouse-reporting-requested))
       ;; track-mouse must be set to get the motion events the map
@@ -4687,7 +4687,7 @@ works even in fullscreen mode. However, if the application running on
 the terminal isn't expecting text to be pasted, the results may not be
 what you want.
 
-With argument N, reinsert the Nth most recent kill. In general, the
+With argument ARG, reinsert the ARGth most recent kill. In general, the
 inserted text is the same as would be inserted by `yank' called with the
 same argument."
   (interactive "P")

@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.4.1] - upcoming
+
+### Changed
+
+- Instead of ignoring `ESC 3J`, clear scrollback up to the current prompt or output in `alacritty` when `mistty-allow-clear-scrollback` is nil. This allows apps such as agy, which want to manage the scrollback, to do so, up to a point. ([`2945d34`](https://github.com/szermatt/mistty/commit/2945d34))
+- Avoid app timeout by sending terminal replies immediately in `alacritty` ([`0b2aeca`](https://github.com/szermatt/mistty/commit/0b2aeca))
+
+### Added
+
+- Add `mistty-translation-keymap` to configure key translations applied by [`mistty-send-key`](https://mistty.readthedocs.io/en/latest/usage.html#keyboard-configuration)  ([`854a0f6`](https://github.com/szermatt/mistty/commit/854a0f6), [`1ede145`](https://github.com/szermatt/mistty/commit/1ede145))
+
+### Fixed
+
+- Detect prompts when bracketed paste is enabled while in fullscreen mode in `alacritty` ([`b4f926d`](https://github.com/szermatt/mistty/commit/b4f926d))
+- Prevent `cursor-to-point` from spamming repeated cursor moves or interfering with other interactions ([`d9570a1`](https://github.com/szermatt/mistty/commit/d9570a1))
+
 ## [2.4.0] - 2026-11-27
 
 This new release assumes users want to use the alacritty terminal type
@@ -278,6 +294,7 @@ _This release introduces a new recommended terminal backend based on [Alacritty]
 
 _Initial release._
 
+[2.4.1]: https://github.com/szermatt/mistty/releases/tag/2.4.1
 [2.4.0]: https://github.com/szermatt/mistty/releases/tag/2.4.0
 [2.3.1]: https://github.com/szermatt/mistty/releases/tag/2.3.1
 [2.3.0]: https://github.com/szermatt/mistty/releases/tag/2.3.0

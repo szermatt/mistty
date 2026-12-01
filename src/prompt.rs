@@ -227,13 +227,12 @@ impl PromptDetector {
     /// The change will *not* be reported in the next call to
     /// [PromptDetector::collect].
     pub(crate) fn end_regexp_prompt(&mut self, vterm: &mut VTerm) {
-        if let Some(prompt) = &mut self.current {
-            if prompt.source == PromptSource::Regexp && prompt.is_active() {
+        if let Some(prompt) = &mut self.current
+            && prompt.source == PromptSource::Regexp && prompt.is_active() {
                 let end = prompt.start + 1;
                 prompt.end = Some(end);
                 vterm.track_modifications_above(end);
             }
-        }
     }
 
     /// Add a new prompt and update `last_prompt_scrolline`.

@@ -1212,7 +1212,7 @@ impl<'a, L: EventListener> HandlerProxy<'a, L> {
         }
     }
 
-    fn clear_scrollback(self: &mut Self) {
+    fn clear_scrollback(&mut self) {
         let origin = Scrolline(0);
         let limit = if self.vterm.options.allow_clearing_scrollback {
             origin

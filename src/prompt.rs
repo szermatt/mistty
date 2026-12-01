@@ -1,7 +1,7 @@
 use crate::{gridext::RowExt, types::Scrolline, vterm::VTerm};
 use alacritty_terminal::{
     grid::{Dimensions, Row},
-    index::{Column, Line},
+    index::{Column, Line, Point},
     term::{
         TermMode,
         cell::{Cell, Flags},
@@ -145,15 +145,13 @@ impl<'e> IntoLisp<'e> for PromptSource {
 }
 
 pub(crate) struct PromptDetector {
-    /// Keep track of the length of the current space sequences.
-    ///
-    /// We're looking for the sequence: screen_columns * SPACE + CR
-    /// sent by shells for the PROMPT_SP hack.
-    seen_spaces: usize,
-
     /// Scrolline at which the last PROMPT_SP hack was seen. This is
     /// the line below the one PROMPT_SP sign would be seen.
     last_prompt_sp: Scrolline,
+
+    /// Number of consecutive spaces detected and the position right
+    /// after the last of these spaces.
+    spaces: Option<(usize, Point)>,
 
     /// Detected prompts, from the most ancient to the most recent.
     ///
@@ -188,9 +186,9 @@ impl Prompt {
 impl PromptDetector {
     pub(crate) fn new() -> Self {
         PromptDetector {
-            seen_spaces: 0,
             changes: vec![],
             last_prompt_sp: Scrolline(0),
+            spaces: None,
             current: None,
         }
     }
@@ -243,59 +241,54 @@ impl PromptDetector {
         self.changes.push(prompt);
     }
 
-    /// Detect the PROMPT_SP hack and return the position at which
-    /// handle_prompt_sp should be called.
-    pub(crate) fn detect_prompt_sp(
-        &mut self,
-        screen_columns: usize,
-        bytes: &[u8],
-    ) -> Option<usize> {
-        // This logic must be executed even when mode is ALT_SCREEN,
-        // because we don't know when in the bytes array it's going to
-        // be switched. The right point to check that the mode is in
-        // handle_prompt_sp.
-        for (index, c) in bytes.iter().enumerate() {
-            match *c {
-                b' ' => {
-                    self.seen_spaces += 1;
-                }
-                b'\r' => {
-                    if self.seen_spaces >= (screen_columns - 1) {
-                        self.seen_spaces = 0;
-
-                        return Some(index);
-                    }
-                }
-                _ => {
-                    self.seen_spaces = 0;
-                }
+    /// Track consecutive spaces to detect a possible PROMPT_SP hack.
+    ///
+    /// `before` and `after` are the cursor positions right before and
+    /// right after the space was written to the terminal.
+    pub(crate) fn report_char(&mut self, c: char, before: Point, after: Point) {
+        if c == ' ' {
+            if let Some((count, prev_after)) = &mut self.spaces
+                && *prev_after == before
+            {
+                *count += 1;
+                *prev_after = after;
+            } else {
+                self.spaces = Some((1, after));
             }
+        } else if self.spaces.is_some() {
+            self.spaces = None;
         }
-
-        None
     }
 
-    /// This is called just before a CR is received in the PROMPT_SP hack.
+    /// Handle a carriage return, detecting a possible PROMPT_SP hack.
     ///
-    /// This function cleans up the terminal after a trick used to detect output
-    /// that doesn't end in a newline is called prompt sp. That trick consists
-    /// of outputing an optional end-of-line marker, then columns-1 spaces and a
-    /// CR. If we end up still on the same line, the output ended with a NL and
-    /// the whole line, and the marker, is then overwritten. If we end up on
-    /// another line due to line wrap, the previous line and the marker stay in
-    /// the previous line.
+    /// If a hack is detected, this function cleans up the terminal
+    /// after a trick used to detect output that doesn't end in a
+    /// newline is called prompt sp. That trick consists of outputing
+    /// an optional end-of-line marker, then columns-1 spaces and a
+    /// CR. If we end up still on the same line, the output ended with
+    /// a NL and the whole line, and the marker, is then overwritten.
+    /// If we end up on another line due to line wrap, the previous
+    /// line and the marker stay in the previous line.
     ///
-    /// This results in a continuation line that shouldn't be continued and a
-    /// large number of newlines, both of which will look bad when they enter
-    /// scrollback.
+    /// This results in a continuation line that shouldn't be
+    /// continued and a large number of newlines, both of which will
+    /// look bad when they enter scrollback.
     ///
-    /// To work around it, this call transform the fake newline into a real one
-    /// and marks the spaces at the end of the previous line as blank.
+    /// To work around it, this call transform the fake newline into a
+    /// real one and marks the spaces at the end of the previous line
+    /// as blank.
     ///
-    /// The cursor should should be at the position where the CR is
-    /// called in the prompt-sp sequence.
-    pub(crate) fn handle_prompt_sp(&mut self, vterm: &mut VTerm) {
-        if vterm.mode().contains(TermMode::ALT_SCREEN) {
+    /// The cursor should be at the position where the CR is called in
+    /// the prompt-sp sequence, but before it is added.
+    pub(crate) fn report_carriage_return(&mut self, vterm: &mut VTerm) {
+        let Some((seen_spaces, after)) = self.spaces.take() else {
+            return;
+        };
+        if after != vterm.cursor_point()
+            || vterm.mode().contains(TermMode::ALT_SCREEN)
+            || seen_spaces < (vterm.columns() - 1)
+        {
             return;
         }
 
@@ -447,6 +440,7 @@ impl PromptDetector {
 
     /// End any active prompt. This is called when the terminal is reset.
     pub(crate) fn reset(&mut self, end: Scrolline) {
+        self.spaces = None;
         if let Some(prompt) = &mut self.current
             && prompt.is_active()
         {
@@ -545,6 +539,17 @@ mod tests {
     fn fix_prompt_sp_split_line() {
         let mut fixture = Fixture::setup();
         fixture.process_bytes("text⏎                   \r$ ".as_bytes());
+
+        assert_eq!("text⏎", fixture.row_to_string(Line(0)));
+        assert_eq!("$ ", fixture.row_to_string(Line(1)));
+    }
+
+    #[test]
+    fn fix_prompt_sp_split_across_byte_arrays() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes("text⏎          ".as_bytes());
+        fixture.process_bytes("         ".as_bytes());
+        fixture.process_bytes("\r$ ".as_bytes());
 
         assert_eq!("text⏎", fixture.row_to_string(Line(0)));
         assert_eq!("$ ", fixture.row_to_string(Line(1)));

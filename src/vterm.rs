@@ -125,29 +125,6 @@ impl VTermProcessor {
     /// Update the terminal and processor state from the given teminal
     /// sequence.
     pub(crate) fn process_bytes(&mut self, vterm: &mut VTerm, bytes: &[u8]) {
-        let cols = vterm.columns();
-        let mut start = 0;
-        loop {
-            match self
-                .prompt_detector
-                .detect_prompt_sp(cols, &bytes[start..])
-                .map(|idx| start + idx)
-            {
-                Some(breakpoint) => {
-                    self.process_bytes_internal(vterm, &bytes[start..breakpoint]);
-                    self.prompt_detector.handle_prompt_sp(vterm);
-                    start = breakpoint;
-                    continue;
-                }
-                None => {
-                    self.process_bytes_internal(vterm, &bytes[start..]);
-                    break;
-                }
-            }
-        }
-    }
-
-    fn process_bytes_internal(&mut self, vterm: &mut VTerm, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
@@ -1251,10 +1228,6 @@ impl<'a> Handler for HandlerProxy<'a> {
         self.vterm.inner.set_cursor_shape(shape);
     }
 
-    fn input(&mut self, c: char) {
-        self.vterm.inner.input(c);
-    }
-
     fn goto(&mut self, line: i32, col: usize) {
         self.vterm.inner.goto(line, col);
     }
@@ -1311,7 +1284,15 @@ impl<'a> Handler for HandlerProxy<'a> {
         self.vterm.inner.backspace();
     }
 
+    fn input(&mut self, c: char) {
+        let before = self.vterm.cursor_point();
+        self.vterm.inner.input(c);
+        self.prompt_detector
+            .report_char(c, before, self.vterm.cursor_point());
+    }
+
     fn carriage_return(&mut self) {
+        self.prompt_detector.report_carriage_return(self.vterm);
         self.vterm.inner.carriage_return();
     }
 

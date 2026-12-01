@@ -21,14 +21,15 @@
 
 (mistty-alacritty-load)
 
-(defun mistty-test-process-bytes (vterm data)
-  "Have VTERM process DATA and return responses."
-  (let ((capture))
-    (mistty-alacritty-vt-process-bytes
-     vterm data
-     (lambda (data)
-       (push data capture)))
-    (nreverse capture)))
+(when (eval-when-compile (featurep 'mistty-alacritty-vt))
+  (defun mistty-test-process-bytes (vterm data)
+    "Have VTERM process DATA and return responses."
+    (let ((capture))
+      (mistty-alacritty-vt-process-bytes
+       vterm data
+       (lambda (data)
+         (push data capture)))
+      (nreverse capture))))
 
 (mistty-deftest mistty-alacritty-vt-render (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))

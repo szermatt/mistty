@@ -6,6 +6,7 @@
 
 - Instead of ignoring `ESC 3J`, clear scrollback up to the current prompt or output in `alacritty` when `mistty-allow-clear-scrollback` is nil. This allows apps such as agy, which want to manage the scrollback, to do so, up to a point. ([`2945d34`](https://github.com/szermatt/mistty/commit/2945d34))
 - Avoid app timeout by sending terminal replies immediately in `alacritty` ([`0b2aeca`](https://github.com/szermatt/mistty/commit/0b2aeca))
+- `mistty-toggle` goes to cursor first, then to scrollback [`89ee274`](https://github.com/szermatt/mistty/commit/89ee274)
 
 ### Added
 

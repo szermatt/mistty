@@ -527,18 +527,21 @@ Navigating the scrollback zone
 
 .. index:: pair: command; mistty-toggle
 
-:kbd:`C-c C-j` jumps between the terminal and scrollback zone.
+:kbd:`C-c C-j` jumps between the terminal and scrollback zone. If the
+point is in the terminal area, but not at cursor, the point is
+moved to the cursor.
 
 .. index:: pair: command; mistty-end-of-line-goto-cursor
 
-:kbd:`C-e C-e` moves the point back inside the prompt. This is handled
-by the interactive function ``mistty-end-of-line-or-goto-cursor``
+The first call to this command moves the point to the end of the line.
+The second call moves the point to the cursor.
+
+It is bound to `C-e` by default, so that `:kbd:`C-e C-e` behaves as
+`mistty-goto-cursor`.
 
 .. index:: pair: command; mistty-goto-cursor
 
-:kbd:`M-x mistty-goto-cursor` also moves the point back inside the
-prompt. You can bind it to a custom shortcut if you don't like
-overloading C-e.
+:kbd:`M-x mistty-goto-cursor` moves the point back inside the prompt.
 
 .. index:: pair: command; mistty-previous-output
 

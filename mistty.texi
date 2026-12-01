@@ -779,18 +779,21 @@ By default, it is bound to @code{S-<return>}.
 
 @geindex command; mistty-toggle
 
-@code{C-c C-j} jumps between the terminal and scrollback zone.
+@code{C-c C-j} jumps between the terminal and scrollback zone. If the
+point is in the terminal area, but not at cursor, the point is
+moved to the cursor.
 
 @geindex command; mistty-end-of-line-goto-cursor
 
-@code{C-e C-e} moves the point back inside the prompt. This is handled
-by the interactive function @code{mistty-end-of-line-or-goto-cursor}
+The first call to this command moves the point to the end of the line.
+The second call moves the point to the cursor.
+
+It is bound to @cite{C-e} by default, so that @cite{:kbd:`C-e C-e} behaves as
+@cite{mistty-goto-cursor}.
 
 @geindex command; mistty-goto-cursor
 
-@code{M-x mistty-goto-cursor} also moves the point back inside the
-prompt. You can bind it to a custom shortcut if you don’t like
-overloading C-e.
+@code{M-x mistty-goto-cursor} moves the point back inside the prompt.
 
 @geindex command; mistty-previous-output
 

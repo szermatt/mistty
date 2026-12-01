@@ -2994,7 +2994,8 @@ post-command hook."
                    (>= (point) mistty-sync-marker)
                    (process-live-p mistty-proc)
                    (not mistty--inhibit)
-                   (not mistty--special-prompt))
+                   (not mistty--special-prompt)
+                   (mistty--queue-empty-p mistty--queue))
           (mistty--enqueue mistty--queue (mistty--cursor-to-point-interaction))))
       (mistty--refresh))))
 
@@ -3159,7 +3160,11 @@ Might modify CS before allowing replay."
                                        (t '>=))))
                             (lambda ()
                               (funcall comparison 0 (mistty--vertical-distance
-                                                     (mistty-cursor) to))))))))
+                                                     (mistty-cursor) to))))
+                    :on-timeout
+                    (lambda ()
+                      (mistty-log "cursor to point: vertical-move failed; giving up")
+                      (mistty--interact-done))))))
 
              (move-horizontally)))
 

@@ -181,7 +181,7 @@ for some reason unless NOERROR is non-nil."
 (declare-function mistty-alacritty-vt-make-vterm nil (w h options-plist))
 (declare-function mistty-alacritty-vt-mode-alist nil (term))
 (declare-function mistty-alacritty-vt-mouse-seq nil (term action button mods line column))
-(declare-function mistty-alacritty-vt-process-bytes nil (term bytes))
+(declare-function mistty-alacritty-vt-process-bytes nil (term bytes pty-write-func))
 (declare-function mistty-alacritty-vt-render nil (term cursor skip_above))
 (declare-function mistty-alacritty-vt-render-screen nil (term cursor))
 (declare-function mistty-alacritty-vt-resize nil (term w h))
@@ -969,9 +969,11 @@ buffer."
   (lambda (proc str)
     (mistty-log "RECV %S" str)
     (let ((vterm (mistty--term-alacritty-vterm term)))
-      (when-let* ((reply (mistty-alacritty-vt-process-bytes vterm str)))
-        (mistty-log "REPLY %S" reply)
-        (process-send-string proc reply)))))
+      (mistty-alacritty-vt-process-bytes
+       vterm str
+       (lambda (reply)
+         (mistty-log "REPLY %S" reply)
+         (process-send-string proc reply))))))
 
 (cl-defmethod mistty--term-translate-mouse ((term mistty--term-alacritty) action button mods start-posn move-posn sync-pos)
   "Translate a mouse event for TERM into an escape sequence or nil.

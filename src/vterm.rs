@@ -124,14 +124,28 @@ impl VTermProcessor {
 
     /// Update the terminal and processor state from the given teminal
     /// sequence.
-    pub(crate) fn process_bytes(&mut self, vterm: &mut VTerm, bytes: &[u8]) {
+    pub(crate) fn process_bytes(
+        &mut self,
+        vterm: &mut VTerm,
+        bytes: &[u8],
+        listener: impl EventListener,
+    ) {
         if bytes.is_empty() {
             return;
         }
-        self.processor.advance(
-            &mut HandlerProxy::new(vterm, &mut self.prompt_detector),
-            bytes,
-        );
+        let mut handler = HandlerProxy::new(vterm, &mut self.prompt_detector, listener);
+        self.processor.advance(&mut handler, bytes);
+        handler.flush_events();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process_bytes_ignore_events(&mut self, vterm: &mut VTerm, bytes: &[u8]) {
+        struct IgnoreEvents {}
+        impl EventListener for IgnoreEvents {
+            fn send_event(&self, _event: Event) {}
+        }
+
+        self.process_bytes(vterm, bytes, IgnoreEvents {})
     }
 }
 
@@ -972,36 +986,47 @@ impl VTerm {
     }
 }
 
-/// Process accumulated events and prepare data to send to the PTY.
-pub(crate) fn process_events(env: &Env, events: Vec<Event>) -> Result<Vec<String>> {
-    let mut pty_writes = vec![];
+/// Helper for processing events and reporting them to the PTY.
+pub(crate) struct EventProcessor<'e> {
+    env: &'e Env,
+    pty_write_func: Value<'e>,
+}
+impl<'e> EventProcessor<'e> {
+    pub(crate) fn new(env: &'e Env, pty_write_func: Value<'e>) -> Self {
+        Self {
+            env,
+            pty_write_func,
+        }
+    }
 
-    for event in events {
+    fn internal_send_event(&self, event: Event) -> Result<()> {
         match event {
             Event::PtyWrite(data) => {
-                pty_writes.push(data);
+                self.pty_write_func.call((data,))?;
             }
             Event::ColorRequest(index, rgb_to_seq) => {
                 if let Some(named) = render::named_color_for_color_request(index)
-                    && let Some(color) = render::to_emacs_color_rgb(env, Color::Named(named), true)?
+                    && let Some(color) =
+                        render::to_emacs_color_rgb(self.env, Color::Named(named), true)?
                 {
-                    pty_writes.push(rgb_to_seq(color));
+                    self.pty_write_func.call((&rgb_to_seq(color),))?;
                 }
             }
             Event::ClipboardStore(clipboard, data) => match clipboard {
                 ClipboardType::Clipboard => {
-                    env.call(kill_new, (data,))?;
+                    self.env.call(kill_new, (data,))?;
                 }
                 ClipboardType::Selection => {}
             },
             Event::ClipboardLoad(clipboard, formatter) => match clipboard {
                 ClipboardType::Clipboard => {
-                    let data: Option<String> = env
+                    let data: Option<String> = self
+                        .env
                         .call(current_kill, (0,))
                         .and_then(|v| v.into_rust())
                         .unwrap_or(None);
                     if let Some(data) = data {
-                        pty_writes.push(formatter(&data));
+                        let _ = self.pty_write_func.call((formatter(&data),))?;
                     }
                 }
                 ClipboardType::Selection => {}
@@ -1017,10 +1042,18 @@ pub(crate) fn process_events(env: &Env, events: Vec<Event>) -> Result<Vec<String
             // Intercepted in the handler
             Event::Title(_) => {}
             Event::ResetTitle => {}
-        };
-    }
+        }
 
-    Ok(pty_writes)
+        Ok(())
+    }
+}
+
+impl<'e> EventListener for EventProcessor<'e> {
+    fn send_event(&self, event: Event) {
+        let _ = self.internal_send_event(event);
+
+        // TODO: forward errors to the lisp layer
+    }
 }
 
 /// Report changes between `before` and `mode`.
@@ -1158,16 +1191,24 @@ impl EventListener for EventAccumulator {
 ///
 /// This does mean that DIM cannot be supported. This would
 /// require allocating a separate flag for that.
-struct HandlerProxy<'a> {
+struct HandlerProxy<'a, L: EventListener> {
     vterm: &'a mut VTerm,
     prompt_detector: &'a mut PromptDetector,
+    listener: L,
 }
 
-impl<'a> HandlerProxy<'a> {
-    fn new(vterm: &'a mut VTerm, prompt_detector: &'a mut PromptDetector) -> Self {
+impl<'a, L: EventListener> HandlerProxy<'a, L> {
+    fn new(vterm: &'a mut VTerm, prompt_detector: &'a mut PromptDetector, listener: L) -> Self {
         Self {
             vterm,
             prompt_detector,
+            listener,
+        }
+    }
+
+    fn flush_events(&mut self) {
+        for ev in self.vterm.collect_accumulated_events() {
+            self.listener.send_event(ev);
         }
     }
 
@@ -1185,7 +1226,7 @@ impl<'a> HandlerProxy<'a> {
     }
 }
 
-impl<'a> Handler for HandlerProxy<'a> {
+impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
     fn terminal_attribute(&mut self, attr: Attr) {
         match attr {
             Attr::Reset => {
@@ -1250,10 +1291,14 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn identify_terminal(&mut self, intermediate: Option<char>) {
         self.vterm.inner.identify_terminal(intermediate);
+
+        self.flush_events();
     }
 
     fn device_status(&mut self, n: usize) {
         self.vterm.inner.device_status(n);
+
+        self.flush_events();
     }
 
     fn move_forward(&mut self, col: usize) {
@@ -1433,6 +1478,8 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn report_mode(&mut self, mode: ansi::Mode) {
         self.vterm.inner.report_mode(mode);
+
+        self.flush_events();
     }
 
     fn set_private_mode(&mut self, mode: PrivateMode) {
@@ -1482,6 +1529,8 @@ impl<'a> Handler for HandlerProxy<'a> {
         self.vterm
             .inner
             .dynamic_color_sequence(prefix, index, terminator);
+
+        self.flush_events();
     }
 
     fn reset_color(&mut self, index: usize) {
@@ -1490,10 +1539,14 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
         self.vterm.inner.clipboard_store(clipboard, base64);
+
+        self.flush_events();
     }
 
     fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
         self.vterm.inner.clipboard_load(clipboard, terminator);
+
+        self.flush_events();
     }
 
     fn decaln(&mut self) {
@@ -1510,10 +1563,14 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn text_area_size_pixels(&mut self) {
         self.vterm.inner.text_area_size_pixels();
+
+        self.flush_events();
     }
 
     fn text_area_size_chars(&mut self) {
         self.vterm.inner.text_area_size_chars();
+
+        self.flush_events();
     }
 
     fn set_hyperlink(&mut self, hyperlink: Option<ansi::Hyperlink>) {
@@ -1526,6 +1583,8 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn report_keyboard_mode(&mut self) {
         self.vterm.inner.report_keyboard_mode();
+
+        self.flush_events();
     }
 
     fn set_keyboard_mode(&mut self, mode: KeyboardModes, behavior: KeyboardModesApplyBehavior) {
@@ -1571,6 +1630,8 @@ impl<'a> Handler for HandlerProxy<'a> {
 
     fn report_modify_other_keys(&mut self) {
         self.vterm.inner.report_modify_other_keys();
+
+        self.flush_events();
     }
 
     fn set_scp(&mut self, char_path: ansi::ScpCharPath, update_mode: ansi::ScpUpdateMode) {
@@ -1647,6 +1708,7 @@ mod tests {
     struct Fixture {
         vterm: VTerm,
         processor: VTermProcessor,
+        events: Rc<RefCell<Vec<Event>>>,
     }
 
     impl Fixture {
@@ -1654,15 +1716,28 @@ mod tests {
             Self {
                 vterm: VTerm::new(10, 3, VTermOptions::default()),
                 processor: VTermProcessor::new(),
+                events: Rc::new(RefCell::new(vec![])),
             }
         }
 
-        fn handler(&mut self) -> HandlerProxy<'_> {
-            HandlerProxy::new(&mut self.vterm, &mut self.processor.prompt_detector)
+        fn handler(&mut self) -> HandlerProxy<'_, EventAccumulator> {
+            HandlerProxy::new(
+                &mut self.vterm,
+                &mut self.processor.prompt_detector,
+                EventAccumulator {
+                    events: Rc::clone(&self.events),
+                },
+            )
         }
 
         fn process_bytes(&mut self, bytes: &[u8]) {
-            self.processor.process_bytes(&mut self.vterm, bytes);
+            self.processor.process_bytes(
+                &mut self.vterm,
+                bytes,
+                EventAccumulator {
+                    events: Rc::clone(&self.events),
+                },
+            );
         }
 
         fn scrollback_rows(&self) -> Vec<String> {

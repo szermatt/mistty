@@ -21,13 +21,22 @@
 
 (mistty-alacritty-load)
 
+(defun mistty-test-process-bytes (vterm data)
+  "Have VTERM process DATA and return responses."
+  (let ((capture))
+    (mistty-alacritty-vt-process-bytes
+     vterm data
+     (lambda (data)
+       (push data capture)))
+    (nreverse capture)))
+
 (mistty-deftest mistty-alacritty-vt-render (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes term "\r0 ")
+    (mistty-alacritty-vt-process-bytes term "\r0 " #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
         (insert "---\n") ; before point; will not be overwritten
         (save-excursion
@@ -53,9 +62,9 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     ;; fill the screen with 10 lines (0 to 9)
-    (mistty-alacritty-vt-process-bytes term "\r0 ")
+    (mistty-alacritty-vt-process-bytes term "\r0 " #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       ;; skip above line 4 (lines 0..3 are skipped)
       (should (equal (cons (point-min) 4)
@@ -85,9 +94,9 @@
 (mistty-deftest mistty-alacritty-vt-render-skip-above-damage (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       ;; First render skipping lines 0..3
       (should (equal (cons (point-min) 4)
@@ -102,7 +111,7 @@
 
       ;; Modify line 6 on the screen
       ;; Cursor is on line 9. Move 3 lines up (\e[3A) to line 6, write "x"
-      (mistty-alacritty-vt-process-bytes term "\e[3A\rx")
+      (mistty-alacritty-vt-process-bytes term "\e[3A\rx" #'ignore)
       (goto-char (point-min))
       (should (equal (cons (point-min) 4)
                      (mistty-alacritty-vt-render term cursor 4)))
@@ -112,7 +121,7 @@
         (mistty-test-content :trim nil :show cursor :show-property '(existing 1))))
 
       ;; Now modify line 1, which is above skip_above (4)
-      (mistty-alacritty-vt-process-bytes term "\e[5A\ry")
+      (mistty-alacritty-vt-process-bytes term "\e[5A\ry" #'ignore)
       (goto-char (point-min))
       (should (equal (cons (point-min) 4)
                      (mistty-alacritty-vt-render term cursor 4)))
@@ -126,9 +135,9 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback term)
     ;; Write 20 lines (0 to 19): 10 in scrollback (0..9), 10 on screen (10..19)
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 19)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       ;; skip above line 5: scrollback 0..4 skipped, 5..9 rendered, screen 10..19 rendered
       (should (equal (cons 11 10)
@@ -145,9 +154,9 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback term)
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 19)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       (should (equal (cons (point-min) 10)
                      (mistty-alacritty-vt-render term cursor 10)))
@@ -161,13 +170,13 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback term)
     ;; Line 0: wraps into 2 terminal lines
-    (mistty-alacritty-vt-process-bytes term "0123456789abcde\r\n")
+    (mistty-alacritty-vt-process-bytes term "0123456789abcde\r\n" #'ignore)
     ;; Line 1: normal line
-    (mistty-alacritty-vt-process-bytes term "line 1\r\n")
+    (mistty-alacritty-vt-process-bytes term "line 1\r\n" #'ignore)
     ;; Line 2: wraps into 2 terminal lines
-    (mistty-alacritty-vt-process-bytes term "fghijklmnofghij\r\n")
+    (mistty-alacritty-vt-process-bytes term "fghijklmnofghij\r\n" #'ignore)
     ;; Line 3: normal line
-    (mistty-alacritty-vt-process-bytes term "line 3")
+    (mistty-alacritty-vt-process-bytes term "line 3" #'ignore)
     (ert-with-test-buffer ()
       ;; Skip above scrolline 1: skips wrapped line 0, renders line 1, wrapped line 2, line 3
       (should (equal (cons (point-min) 1)
@@ -195,9 +204,9 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     ;; Fill only 5 lines (0 to 4)
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 4)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       ;; skip above line 4 (the cursor/last-written line): only line 4 is rendered
       (should (equal (cons (point-min) 4)
@@ -219,9 +228,9 @@
 (mistty-deftest mistty-alacritty-vt-render-to-last-nonblank (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 5)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         ;; render only up to the last written line
@@ -239,7 +248,7 @@
 
         ;; The cursor goes past the last written line, which should
         ;; now be rendered.
-        (mistty-alacritty-vt-process-bytes term "\e[3B")
+        (mistty-alacritty-vt-process-bytes term "\e[3B" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -257,7 +266,7 @@
           (mistty-test-content :trim nil :show cursor)))
 
         ;; The cursor comes back up, so blank lines disappear.
-        (mistty-alacritty-vt-process-bytes term "\e[3A")
+        (mistty-alacritty-vt-process-bytes term "\e[3A" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -272,7 +281,7 @@
           (mistty-test-content :trim nil :show cursor)))
 
         ;; The number of written lines shrink
-        (mistty-alacritty-vt-process-bytes term "\e[2A\e[0J")
+        (mistty-alacritty-vt-process-bytes term "\e[2A\e[0J" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -285,7 +294,7 @@
           (mistty-test-content :trim nil :show cursor)))
 
         ;; The number of written lines expands
-        (mistty-alacritty-vt-process-bytes term "\r\n4\r\n5\r\n6")
+        (mistty-alacritty-vt-process-bytes term "\r\n4\r\n5\r\n6" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -303,9 +312,9 @@
 (mistty-deftest mistty-alacritty-vt-set-cursor (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (goto-char (point-min))
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
@@ -326,7 +335,7 @@
           (mistty-test-content :trim nil :show cursor)))
 
         ;; move cursor 3 lines up, 2 columns right
-        (mistty-alacritty-vt-process-bytes term "\e[3A\e[2C")
+        (mistty-alacritty-vt-process-bytes term "\e[3A\e[2C" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -372,7 +381,7 @@
          term (format "\e[%dmfg\e[0m  \e[%dmbg\e[0m %s\r\n"
                       (nth 0 entry)
                       (nth 1 entry)
-                      (symbol-name (nth 2 entry)))))
+                      (symbol-name (nth 2 entry))) #'ignore))
       (mistty-alacritty-vt-render term (make-marker) 0)
       (turtles-with-grab-buffer ()
         (goto-char (point-min))
@@ -388,7 +397,7 @@
     (:turtles t :shell none :features mistty-alacritty-vt)
  (ert-with-test-buffer ()
    (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
-    (mistty-alacritty-vt-process-bytes term "\e[31mred\e[0m, \e[37m\e[42mgreen\e[0m, \e[34mblue\e[0m.")
+    (mistty-alacritty-vt-process-bytes term "\e[31mred\e[0m, \e[37m\e[42mgreen\e[0m, \e[34mblue\e[0m." #'ignore)
     (mistty-alacritty-vt-render term (make-marker) 0)
     (turtles-with-grab-buffer ()
       (goto-char (point-min))
@@ -422,7 +431,7 @@
  (ert-with-test-buffer ()
    (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     (mistty-alacritty-vt-process-bytes
-     term "\e[38;2;237;237;216m\e[48;2;97;35;196mcolorful\e[0m!")
+     term "\e[38;2;237;237;216m\e[48;2;97;35;196mcolorful\e[0m!" #'ignore)
     (goto-char (point-min))
     (mistty-alacritty-vt-render term (make-marker) 0)
     (turtles-with-grab-buffer ()
@@ -441,7 +450,7 @@
 (mistty-deftest mistty-alacritty-vt-set-face (:features mistty-alacritty-vt :shell none)
  (ert-with-test-buffer ()
    (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
-    (mistty-alacritty-vt-process-bytes term "\e[1mbold, \e[3mitalic\e[0m,\r\n\e[4munderline\e[0m,\r\n\e[7minverse\e[0m.")
+    (mistty-alacritty-vt-process-bytes term "\e[1mbold, \e[3mitalic\e[0m,\r\n\e[4munderline\e[0m,\r\n\e[7minverse\e[0m." #'ignore)
     (mistty-alacritty-vt-render term (make-marker) 0)
 
     (goto-char (point-min))
@@ -472,7 +481,7 @@
      (concat "\e[45mline1---------------\r\n"
              "\e[0mline2---------------\r\n"
              "\e[7mline3---------------\r\n"
-             "\e[0mline4---------------\r\n"))
+             "\e[0mline4---------------\r\n") #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -527,9 +536,9 @@
 (mistty-deftest mistty-alacritty-vt-render-move-cursor (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
     (goto-char (point-min))
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
@@ -550,7 +559,7 @@
           (mistty-test-content :show cursor)))
 
         ;; move cursor 3 lines up, 2 columns right
-        (mistty-alacritty-vt-process-bytes term "\r\e[3A\e[2Cmodified\r\e[2A\e[2C")
+        (mistty-alacritty-vt-process-bytes term "\r\e[3A\e[2Cmodified\r\e[2A\e[2C" #'ignore)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -571,13 +580,13 @@
 (mistty-deftest mistty-alacritty-vt-pty-write (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     ;; \e[6n queries the cursor position. ]
-    (should (null (mistty-alacritty-vt-process-bytes term "foo\r\n")))
-    (should (equal "\33[2;4R"
-                   (mistty-alacritty-vt-process-bytes term "bar\e[6n\r\n")))))
+    (should (null (mistty-test-process-bytes term "foo\r\n")))
+    (should (equal '("\33[2;4R")
+                   (mistty-test-process-bytes term "bar\e[6n\r\n")))))
 
 (mistty-deftest mistty-alacritty-vt-render-unicode-wide-characters (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
-    (mistty-alacritty-vt-process-bytes term "\e[1ma\e[0m\xF0\x9F\x9F\xA7\e[4msquare\e[0m!\r\n")
+    (mistty-alacritty-vt-process-bytes term "\e[1ma\e[0m\xF0\x9F\x9F\xA7\e[4msquare\e[0m!\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -606,7 +615,7 @@
     (mistty-alacritty-vt-process-bytes
      term (concat "\e[45mline1             "
                   (encode-coding-string "\U0001F7E7" 'utf-8)
-                  "\e[0m\r\nline 2"))
+                  "\e[0m\r\nline 2") #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -636,7 +645,7 @@
     (mistty-alacritty-vt-process-bytes
      term (concat "\e[45mline1             "
                   (encode-coding-string "\u26a0\ufe0f" 'utf-8)
-                  "\e[0m\r\nline 2"))
+                  "\e[0m\r\nline 2") #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -667,7 +676,7 @@
     (mistty-alacritty-vt-process-bytes
      term (concat "line1             "
                   (encode-coding-string "\U0001F7E7..." 'utf-8)
-                  "\r\nline 2"))
+                  "\r\nline 2") #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -682,7 +691,7 @@
                 (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 80 24 nil)))
     (mistty-alacritty-vt-process-bytes
-     term (concat "A " (encode-coding-string "\u26a0\ufe0f" 'utf-8) "! Something is wrong.\r\n"))
+     term (concat "A " (encode-coding-string "\u26a0\ufe0f" 'utf-8) "! Something is wrong.\r\n") #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -694,7 +703,7 @@
 (mistty-deftest mistty-alacritty-vt-render-tabs
                 (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
-    (mistty-alacritty-vt-process-bytes term "<\t> !\r\n")
+    (mistty-alacritty-vt-process-bytes term "<\t> !\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -702,7 +711,7 @@
 
 (mistty-deftest mistty-alacritty-vt-render-unicode-combining-characters (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
-    (mistty-alacritty-vt-process-bytes term "\e[1mc'e\xcc\x81tait\e[0m \e[4ml'e\xcc\x81te\xcc\x81\e[0m!\r\n")
+    (mistty-alacritty-vt-process-bytes term "\e[1mc'e\xcc\x81tait\e[0m \e[4ml'e\xcc\x81te\xcc\x81\e[0m!\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -723,7 +732,7 @@
 (mistty-deftest mistty-alacritty-vt-render-unicode-zerowidth-characters (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 80 10 nil)))
     (mistty-alacritty-vt-process-bytes
-     term "https://example.com/\xe2\x80\x8b\e[1mvery\e[0m/\xe2\x80\x8blong/\xe2\x80\x8b\e[1mpath\e[0m.\r\n")
+     term "https://example.com/\xe2\x80\x8b\e[1mvery\e[0m/\xe2\x80\x8blong/\xe2\x80\x8b\e[1mpath\e[0m.\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -740,7 +749,7 @@
     (mistty-alacritty-vt-process-bytes
      term
      ;; 👨 (Man) + [ZWJ] + 👩 (Woman) + [ZWJ] + 👧 (Girl)
-     "\e[1m\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\e[0m.\r\n")
+     "\e[1m\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\e[0m.\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -758,9 +767,9 @@
     (mistty-alacritty-vt-enable-scrollback vterm)
 
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes vterm "\r0")
+    (mistty-alacritty-vt-process-bytes vterm "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i)) #'ignore))
 
     (ert-with-test-buffer ()
       (let ((cursor (make-marker))
@@ -785,8 +794,8 @@
            "9\n")
           (mistty-test-content :trim nil)))
 
-        (mistty-alacritty-vt-process-bytes vterm "\r\n10")
-        (mistty-alacritty-vt-process-bytes vterm "\r\n11")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n10" #'ignore)
+        (mistty-alacritty-vt-process-bytes vterm "\r\n11" #'ignore)
 
         ;; the scrollback lines are written before the start
         ;; of the buffer
@@ -815,9 +824,9 @@
           (mistty-test-content :show screen-top
                                :trim nil)))
 
-        (mistty-alacritty-vt-process-bytes vterm "\r\n12")
-        (mistty-alacritty-vt-process-bytes vterm "\r\n13")
-        (mistty-alacritty-vt-process-bytes vterm "\r\n14")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n12" #'ignore)
+        (mistty-alacritty-vt-process-bytes vterm "\r\n13" #'ignore)
+        (mistty-alacritty-vt-process-bytes vterm "\r\n14" #'ignore)
 
         ;; next time, 3 additional scrollback lines
         ;; are written, so 5 scrollines.
@@ -857,11 +866,11 @@
     ;; written at the end of the line should be skipped, but spaces
     ;; not written in the middle or in the beginning should be
     ;; written.
-    (mistty-alacritty-vt-process-bytes vterm "\e[2Cfoo\e[2Cbar   ")
+    (mistty-alacritty-vt-process-bytes vterm "\e[2Cfoo\e[2Cbar   " #'ignore)
 
     ;; fill the screen
     (dotimes (i 10)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i) #'ignore))
 
     (ert-with-test-buffer ()
       (let ((screen-top (car (mistty-alacritty-vt-render vterm (make-marker) 0))))
@@ -874,9 +883,9 @@
     ;; (mistty-alacritty-vt-disable-scrollback vterm)
 
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes vterm "\r0")
+    (mistty-alacritty-vt-process-bytes vterm "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i)) #'ignore))
 
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
@@ -897,8 +906,8 @@
            "9\n")
           (mistty-test-content :trim nil)))
 
-        (mistty-alacritty-vt-process-bytes vterm "\r\n10")
-        (mistty-alacritty-vt-process-bytes vterm "\r\n11")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n10" #'ignore)
+        (mistty-alacritty-vt-process-bytes vterm "\r\n11" #'ignore)
 
 
         (goto-char (point-min))
@@ -931,10 +940,10 @@
     ;; The first line cannot fit into 10 columns, it'll be split by
     ;; the terminal.
     (mistty-alacritty-vt-process-bytes
-     vterm "\rBaa, baa, black sheep have you any wool?")
-    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame")
+     vterm "\rBaa, baa, black sheep have you any wool?" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame" #'ignore)
 
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-render vterm cursor 0)
@@ -964,14 +973,14 @@
     ;; The first line cannot fit into 10 columns, it'll be split by
     ;; the terminal.
     (mistty-alacritty-vt-process-bytes
-     vterm "\rBaa, baa, black sheep have you any wool?")
-    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame")
+     vterm "\rBaa, baa, black sheep have you any wool?" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame" #'ignore)
 
     ;; fill the screen, moving the wrapped line into scrollback
     (dotimes (i 10)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i) #'ignore))
 
     (ert-with-test-buffer ()
       (goto-char (point-min))
@@ -990,14 +999,14 @@
     (mistty-alacritty-vt-enable-scrollback term)
 
     ;; fill the screen
-    (mistty-alacritty-vt-process-bytes term "\r0")
+    (mistty-alacritty-vt-process-bytes term "\r0" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
 
     (should (equal 0 (mistty-alacritty-vt-scrollback-line-count term)))
-    (mistty-alacritty-vt-process-bytes term "\r\n10")
-    (mistty-alacritty-vt-process-bytes term "\r\n11")
-    (mistty-alacritty-vt-process-bytes term "\r\n12")
+    (mistty-alacritty-vt-process-bytes term "\r\n10" #'ignore)
+    (mistty-alacritty-vt-process-bytes term "\r\n11" #'ignore)
+    (mistty-alacritty-vt-process-bytes term "\r\n12" #'ignore)
     (should (equal 3 (mistty-alacritty-vt-scrollback-line-count term)))
     (mistty-alacritty-vt-flush-scrollback term)
     (should (equal 0 (mistty-alacritty-vt-scrollback-line-count term)))))
@@ -1005,20 +1014,20 @@
 (mistty-deftest mistty-alacritty-vt-cursor (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil)))
     (should (equal '(0 . 0) (mistty-alacritty-vt-cursor term)))
-    (mistty-alacritty-vt-process-bytes term "test")
+    (mistty-alacritty-vt-process-bytes term "test" #'ignore)
     (should (equal '(0 . 4) (mistty-alacritty-vt-cursor term)))
-    (mistty-alacritty-vt-process-bytes term "\e[2D")
+    (mistty-alacritty-vt-process-bytes term "\e[2D" #'ignore)
     (should (equal '(0 . 2) (mistty-alacritty-vt-cursor term)))
-    (mistty-alacritty-vt-process-bytes term "\e[3B\e[5C")
+    (mistty-alacritty-vt-process-bytes term "\e[3B\e[5C" #'ignore)
     (should (equal '(3 . 7) (mistty-alacritty-vt-cursor term)))))
 
 (mistty-deftest mistty-alacritty-vt-scrollback-wrapped-lines (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 nil)))
     (mistty-alacritty-vt-process-bytes
-     vterm "\rBaa, baa, black sheep have you any wool?")
-    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master")
-    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame")
+     vterm "\rBaa, baa, black sheep have you any wool?" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm " Yes sir, yes, sir three bags full!" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nOne for the Master" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\r\nand one for the Dame" #'ignore)
 
     (mistty-alacritty-vt-enable-scrollback vterm)
     (ert-with-test-buffer ()
@@ -1032,7 +1041,7 @@
         (mistty-alacritty-vt-flush-scrollback vterm)
 
         (dotimes (i 4)
-          (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i))
+          (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i) #'ignore)
           (goto-char screen-top)
           (set-marker
            screen-top (car (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1058,7 +1067,7 @@
         ;; The wrapped line starts moving into scrollback ("Baa, baa, black shee").
         ;; Because it is wrapped and not finished, it is not written to scrollback,
         ;; but retained in scrollback and rendered by render() as part of the terminal.
-        (mistty-alacritty-vt-process-bytes vterm "\r\n4")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n4" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1084,7 +1093,7 @@
            :show screen-top :show-property '(term-line-wrap t))))
 
         ;; Second line of wrapped line moves into scrollback.
-        (mistty-alacritty-vt-process-bytes vterm "\r\n5")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n5" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1111,7 +1120,7 @@
            :show screen-top :show-property '(term-line-wrap t))))
 
         ;; Third line of wrapped line moves into scrollback.
-        (mistty-alacritty-vt-process-bytes vterm "\r\n6")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n6" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1141,7 +1150,7 @@
         ;; Fourth (and last) line of wrapped line moves into scrollback ("hree bags full!").
         ;; Now the wrapped line is complete, so all parts are written to scrollback by
         ;; write_scrollback as a single unwrapped line, and screen-top moves past it.
-        (mistty-alacritty-vt-process-bytes vterm "\r\n7")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n7" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1167,7 +1176,7 @@
            :show screen-top :show-property '(term-line-wrap t))))
 
         ;; Next regular line moves into scrollback.
-        (mistty-alacritty-vt-process-bytes vterm "\r\n8")
+        (mistty-alacritty-vt-process-bytes vterm "\r\n8" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1197,9 +1206,9 @@
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback vterm)
-    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line")
+    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i) #'ignore))
     (ert-with-test-buffer ()
       (let ((screen-top (copy-marker (point-min))))
         (goto-char screen-top)
@@ -1244,9 +1253,9 @@
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback vterm)
-    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line")
+    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i) #'ignore))
     (ert-with-test-buffer ()
       (let ((screen-top (copy-marker (point-min))))
         (goto-char screen-top)
@@ -1271,7 +1280,7 @@
 
         ;; 2. Switch to alt screen (render-screen). A full render of the
         ;; screen is required.
-        (mistty-alacritty-vt-process-bytes vterm "\e[?1049h\e[HAlt screen")
+        (mistty-alacritty-vt-process-bytes vterm "\e[?1049h\e[HAlt screen" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1284,7 +1293,7 @@
 
         ;; 3. Switch back to primary screen. A full render of the screen
         ;; is required again.
-        (mistty-alacritty-vt-process-bytes vterm "\e[?1049l")
+        (mistty-alacritty-vt-process-bytes vterm "\e[?1049l" #'ignore)
         (goto-char (point-min))
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1308,9 +1317,9 @@
   (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback vterm)
-    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line")
+    (mistty-alacritty-vt-process-bytes vterm "\r12345678901234567890wrapped line" #'ignore)
     (dotimes (i 9)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\nline %d" i) #'ignore))
     (ert-with-test-buffer ()
       (let ((screen-top (copy-marker (point-min))))
         (goto-char screen-top)
@@ -1322,7 +1331,7 @@
         (put-text-property (point-min) (point-max) 'existing t)
 
         ;; modify line 8
-        (mistty-alacritty-vt-process-bytes vterm " mod")
+        (mistty-alacritty-vt-process-bytes vterm " mod" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
@@ -1361,7 +1370,7 @@
       ;; cells that are just empty. It is only written for clear
       ;; spaces within the line, as clear, trailing spaces are just
       ;; removed, unless the cursor is on that point.
-      (mistty-alacritty-vt-process-bytes term "\e[2Chello,  \e[2Cworld. \r\n")
+      (mistty-alacritty-vt-process-bytes term "\e[2Chello,  \e[2Cworld. \r\n" #'ignore)
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should (equal
@@ -1373,7 +1382,7 @@
                 :show-property '(mistty-clear t))))
 
       ;; mistty-clear must be reset when cells are cleared
-      (mistty-alacritty-vt-process-bytes term "\e[H\e[2J")
+      (mistty-alacritty-vt-process-bytes term "\e[H\e[2J" #'ignore)
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should (equal
@@ -1391,7 +1400,7 @@
       ;; columns, DIM-related commands must be ignored. Notably \e[0m
       ;; and \e[22m must not clear DIM (but they must clear BOLD).
       (mistty-alacritty-vt-process-bytes
-       term "\e[1mf\e[0moo\r\n\e[1mb\e[22mar\r\n\e[2mnot dim\e[0m\r\n")
+       term "\e[1mf\e[0moo\r\n\e[1mb\e[22mar\r\n\e[2mnot dim\e[0m\r\n" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
 
       (should (equal
@@ -1413,7 +1422,7 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (ert-with-test-buffer ()
-      (mistty-alacritty-vt-process-bytes term "Baa, baa, black sheep have you any wool?\r\n")
+      (mistty-alacritty-vt-process-bytes term "Baa, baa, black sheep have you any wool?\r\n" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
       (should (equal
                (concat "Baa, baa, black shee\n"
@@ -1438,13 +1447,13 @@
     (mistty-alacritty-vt-enable-scrollback term)
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-process-bytes
-       term "\rBaa, baa, black sheep have you any wool?")
-      (mistty-alacritty-vt-process-bytes term " Yes sir, yes, sir three bags full!")
-      (mistty-alacritty-vt-process-bytes term "\r\nOne for the Master")
-      (mistty-alacritty-vt-process-bytes term "\r\nand one for the Dame")
+       term "\rBaa, baa, black sheep have you any wool?" #'ignore)
+      (mistty-alacritty-vt-process-bytes term " Yes sir, yes, sir three bags full!" #'ignore)
+      (mistty-alacritty-vt-process-bytes term "\r\nOne for the Master" #'ignore)
+      (mistty-alacritty-vt-process-bytes term "\r\nand one for the Dame" #'ignore)
       (dotimes (i 4)
-        (mistty-alacritty-vt-process-bytes term (format "\r\n%d" i)))
-      (mistty-alacritty-vt-process-bytes term "\r\n4")
+        (mistty-alacritty-vt-process-bytes term (format "\r\n%d" i) #'ignore))
+      (mistty-alacritty-vt-process-bytes term "\r\n4" #'ignore)
       (setq screen-top (car (mistty-alacritty-vt-render term cursor 0)))
       (should (equal 1 (mistty-alacritty-vt-scrollback-line-count term)))
       (should
@@ -1511,7 +1520,7 @@
       ;; Make the first scrolline scroll out completely at the same
       ;; time as the screen is resized. This tests what happens when
       ;; there is scrollback to discard as well as scrollback to keep.
-      (mistty-alacritty-vt-process-bytes term "\r\n5\r\n6\r\n7")
+      (mistty-alacritty-vt-process-bytes term "\r\n5\r\n6\r\n7" #'ignore)
       (mistty-alacritty-vt-resize term 10 10)
 
       (goto-char (point-min))
@@ -1540,7 +1549,7 @@
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-process-bytes
        term
-       "$ for i in a b c\r\n\e[3Cecho\e[2C$i\r\n\e[3C")
+       "$ for i in a b c\r\n\e[3Cecho\e[2C$i\r\n\e[3C" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
       (should
        (equal
@@ -1553,7 +1562,7 @@
 
       (mistty-alacritty-vt-process-bytes
        term
-       "call\e[2C$i\r\ndone")
+       "call\e[2C$i\r\ndone" #'ignore)
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should
@@ -1576,7 +1585,7 @@
              "\e[23G> right\e[1G$ echo foo\r\n"
              "\e[22G> right\e[1G$ echo foo\r\n"
              "\e[21G> right\e[1G$ echo foo\r\n"
-             "\e[24G> right\e[1G"))
+             "\e[24G> right\e[1G") #'ignore)
     (ert-with-test-buffer ()
         (mistty-alacritty-vt-render term cursor 0)
         (should
@@ -1617,7 +1626,7 @@
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-process-bytes
        term
-       "hello \e]8;;http://www.example.com/world\e\\world\e]8;;\e\\ !")
+       "hello \e]8;;http://www.example.com/world\e\\world\e]8;;\e\\ !" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
       (goto-char (point-min))
       (search-forward "world")
@@ -1638,7 +1647,7 @@
       (mistty-alacritty-vt-process-bytes
        term
        (concat "\e]8;;http://www.example.com/hello\e\\hello \e]8;;\e\\"
-               "\e]8;;http://www.example.com/world\e\\world\e]8;;\e\\ !"))
+               "\e]8;;http://www.example.com/world\e\\world\e]8;;\e\\ !") #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
       (goto-char (point-min))
       (search-forward "hello")
@@ -1652,7 +1661,7 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (should (null (mistty-alacritty-vt-process-bytes
-                   term "foo\e]0;window-title\e\\bar")))
+                   term "foo\e]0;window-title\e\\bar" #'ignore)))
     (should (equal
              '((title . "window-title"))
              (mistty-alacritty-vt-collect-changes term)))
@@ -1664,9 +1673,9 @@
   (let* ((term (mistty-alacritty-vt-make-vterm 80 10 '(:osc52 only-copy))))
     (kill-new "initial")
     (mistty-alacritty-vt-process-bytes
-     term (format "\e]52;c;%s\a" (base64-encode-string "baa1")))
+     term (format "\e]52;c;%s\a" (base64-encode-string "baa1")) #'ignore)
     (mistty-alacritty-vt-process-bytes
-     term (format "\e]52;c;%s\a" (base64-encode-string "baa2")))
+     term (format "\e]52;c;%s\a" (base64-encode-string "baa2")) #'ignore)
 
     (should (equal "baa2" (nth 0 kill-ring)))
     (should (equal "baa1" (nth 1 kill-ring)))
@@ -1676,13 +1685,13 @@
   (let* ((term (mistty-alacritty-vt-make-vterm 80 10 '(:osc52 only-copy))))
     (kill-new "initial")
     (mistty-alacritty-vt-process-bytes
-     term (format "\e]52;c;%s\a" (base64-encode-string "baa1")))
+     term (format "\e]52;c;%s\a" (base64-encode-string "baa1")) #'ignore)
     (should (equal "baa1" (nth 0 kill-ring)))
 
     ;; TODO: This is a "clear" operation. It doesn't fit well into
     ;; Emacs kill-ring concept. Should clear actually remove the
     ;; value? should it be ignored?
-    (mistty-alacritty-vt-process-bytes term "\e]52;c;\a")
+    (mistty-alacritty-vt-process-bytes term "\e]52;c;\a" #'ignore)
     (should (equal "" (nth 0 kill-ring)))
     (should (equal "baa1" (nth 1 kill-ring)))))
 
@@ -1691,7 +1700,7 @@
     (kill-new "initial")
     (should
      (equal nil
-            (mistty-alacritty-vt-process-bytes
+            (mistty-test-process-bytes
              term
              (format "\e]52;c;%s\a" (base64-encode-string "foo, bar")))))
 
@@ -1700,14 +1709,14 @@
 
     ;; paste did not work
     (should (equal nil (mistty-alacritty-vt-process-bytes
-                        term "\e]52;c;?\a")))))
+                        term "\e]52;c;?\a" #'ignore)))))
 
 (mistty-deftest mistty-alacritty-vt-osc52-only-copy (:features mistty-alacritty-vt :shell none)
   (let* ((term (mistty-alacritty-vt-make-vterm 80 10 '(:osc52 only-copy))))
     (kill-new "initial")
     (should
      (equal nil
-            (mistty-alacritty-vt-process-bytes
+            (mistty-test-process-bytes
              term
              (format "\e]52;c;%s\a" (base64-encode-string "foo, bar")))))
 
@@ -1715,41 +1724,39 @@
 
     ;; paste did not work
     (should (equal nil (mistty-alacritty-vt-process-bytes
-                        term "\e]52;c;?\a")))))
+                        term "\e]52;c;?\a" #'ignore)))))
 
 (mistty-deftest mistty-alacritty-vt-osc52-only-paste (:features mistty-alacritty-vt :shell none)
   (let* ((term (mistty-alacritty-vt-make-vterm 80 10 '(:osc52 only-paste))))
     (kill-new "initial")
     (should
      (equal nil
-            (mistty-alacritty-vt-process-bytes
+            (mistty-test-process-bytes
              term (format "value\e]52;c;%s\a is " (base64-encode-string "foo, bar")))))
     ;; copying didn't work
     (should (equal "initial" (current-kill 0)))
 
-    (should (equal (format "\e]52;c;%s\a"
-                           (base64-encode-string "initial"))
-                   (mistty-alacritty-vt-process-bytes
-                    term "\e]52;c;?\a.")))))
+    (should (equal (list (format "\e]52;c;%s\a"
+                           (base64-encode-string "initial")))
+                   (mistty-test-process-bytes term "\e]52;c;?\a.")))))
 
 (mistty-deftest mistty-alacritty-vt-osc52-copy-paste (:features mistty-alacritty-vt :shell none)
   (let* ((term (mistty-alacritty-vt-make-vterm 80 10 '(:osc52 copy-paste))))
     (kill-new "initial")
     (should
      (equal nil
-            (mistty-alacritty-vt-process-bytes
+            (mistty-test-process-bytes
              term (format "value\e]52;c;%s\a is " (base64-encode-string "foo, bar")))))
     (should (equal "foo, bar" (current-kill 0)))
 
     (kill-new "new value")
-    (should (equal (format "\e]52;c;%s\a"
-                           (base64-encode-string "new value"))
-                   (mistty-alacritty-vt-process-bytes
-                    term "\e]52;c;?\a.")))))
+    (should (equal (list (format "\e]52;c;%s\a"
+                           (base64-encode-string "new value")))
+                   (mistty-test-process-bytes term "\e]52;c;?\a.")))))
 
 (mistty-deftest mistty-alacritty-vt-render-partial (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes term "baa, baa\r\nblack sheep\r\nhave you any wool?\r\n")
+    (mistty-alacritty-vt-process-bytes term "baa, baa\r\nblack sheep\r\nhave you any wool?\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((cursor (make-marker)))
         (mistty-alacritty-vt-render term cursor 0)
@@ -1762,7 +1769,7 @@
           (mistty-test-content :trim nil)))
 
         ;; append; partial rendering OK
-        (mistty-alacritty-vt-process-bytes term "yes, sir!")
+        (mistty-alacritty-vt-process-bytes term "yes, sir!" #'ignore)
         (put-text-property (point-min) (point-max) 'existing 1)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
@@ -1776,7 +1783,7 @@
           (mistty-test-content :trim nil :show-property '(existing 1))))
 
         ;; edit line; partial rendering OK
-        (mistty-alacritty-vt-process-bytes term "\r\e[2A\e[6Ctiger")
+        (mistty-alacritty-vt-process-bytes term "\r\e[2A\e[6Ctiger" #'ignore)
         (put-text-property (point-min) (point-max) 'existing 2)
         (goto-char (point-min))
         (mistty-alacritty-vt-render term cursor 0)
@@ -1792,7 +1799,7 @@
 
 (mistty-deftest mistty-alacritty-vt-render-partial-detect-issues (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes term "baa, baa\r\nblack sheep\r\nhave you any wool?\r\n")
+    (mistty-alacritty-vt-process-bytes term "baa, baa\r\nblack sheep\r\nhave you any wool?\r\n" #'ignore)
     (ert-with-test-buffer ()
       (let ((bufa (current-buffer)))
         (ert-with-test-buffer ()
@@ -1813,7 +1820,7 @@
             ;; append; full rendering is required since it's on the
             ;; wrong buffer.
             (with-current-buffer bufb
-              (mistty-alacritty-vt-process-bytes term "yes, sir!\r\n")
+              (mistty-alacritty-vt-process-bytes term "yes, sir!\r\n" #'ignore)
               (goto-char (point-min))
               (mistty-alacritty-vt-render term cursor 0)
               (should
@@ -1828,7 +1835,7 @@
 
             ;; append; partial rendering OK, since it's on the same buffer.
             (with-current-buffer bufb
-              (mistty-alacritty-vt-process-bytes term "yes, sir!\r\n")
+              (mistty-alacritty-vt-process-bytes term "yes, sir!\r\n" #'ignore)
               (goto-char (point-min))
               (mistty-alacritty-vt-render term cursor 0)
               (should
@@ -1844,7 +1851,7 @@
             ;; append; full rendering is required since the buffer changed, even
             ;; though some data exist from the first rendering.
             (with-current-buffer bufa
-              (mistty-alacritty-vt-process-bytes term "three bags full!\r\n")
+              (mistty-alacritty-vt-process-bytes term "three bags full!\r\n" #'ignore)
               (goto-char (point-min))
               (mistty-alacritty-vt-render term cursor 0)
               (should
@@ -1862,7 +1869,7 @@
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     ;; even mostly empty, the whole screen is drawn in alt screen mode
-    (mistty-alacritty-vt-process-bytes term "\e[?1049h\r0")
+    (mistty-alacritty-vt-process-bytes term "\e[?1049h\r0" #'ignore)
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-render term cursor 0)
       (should
@@ -1882,7 +1889,7 @@
 
       ;; fill the screen and add some lines to scrollback
       (dotimes (i 15)
-        (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i))))
+        (mistty-alacritty-vt-process-bytes term (format "\r\n%d" (1+ i)) #'ignore))
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should
@@ -1900,7 +1907,7 @@
          "15<>\n")
         (mistty-test-content :trim nil :show cursor)))
 
-      (mistty-alacritty-vt-process-bytes term "... and more")
+      (mistty-alacritty-vt-process-bytes term "... and more" #'ignore)
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should
@@ -1919,7 +1926,7 @@
         (mistty-test-content :trim nil :show cursor)))
 
 
-      (mistty-alacritty-vt-process-bytes term "\r\n16\r\n17")
+      (mistty-alacritty-vt-process-bytes term "\r\n16\r\n17" #'ignore)
       (goto-char (point-min))
       (mistty-alacritty-vt-render term cursor 0)
       (should
@@ -1943,8 +1950,8 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback vterm)
 
-    (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n")
-    (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset.")
+    (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset." #'ignore)
     (should (equal '((clear-scrollback . 0) (reset))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
@@ -1961,9 +1968,9 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-enable-scrollback vterm)
 
-    (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n")
-    (mistty-alacritty-vt-process-bytes vterm "\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
-    (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset.")
+    (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a" #'ignore)
+    (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset." #'ignore)
     (should (equal '((start-prompt osc133 1 nil)
                      (update-prompt :user-input-start (1 . 2))
                      (end-prompt 2)
@@ -1985,25 +1992,25 @@
                 (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     ;; turn on the kitty keyboard protocol
-    (mistty-alacritty-vt-process-bytes vterm "\e[>1u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[>1u" #'ignore)
     (should (equal '((kkp . t)) (mistty-alacritty-vt-collect-changes vterm)))
     ;; push some flag
-    (mistty-alacritty-vt-process-bytes vterm "\e[>8u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[>8u" #'ignore)
     (should (equal nil (mistty-alacritty-vt-collect-changes vterm)))
-    (mistty-alacritty-vt-process-bytes vterm "foobar")
+    (mistty-alacritty-vt-process-bytes vterm "foobar" #'ignore)
     (should (equal nil (mistty-alacritty-vt-collect-changes vterm)))
     ;; pop the previous flag (8)
-    (mistty-alacritty-vt-process-bytes vterm "\e[<u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[<u" #'ignore)
     (should (equal nil (mistty-alacritty-vt-collect-changes vterm)))
     ;; turn off the kitty keyboard protocol
-    (mistty-alacritty-vt-process-bytes vterm "\e[<u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[<u" #'ignore)
     (should (equal '((kkp . nil)) (mistty-alacritty-vt-collect-changes vterm)))))
 
 (mistty-deftest mistty-alacritty-vt-kitty-key-seq
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     ;; turn on the kitty keyboard protocol
-    (mistty-alacritty-vt-process-bytes vterm "\e[>1u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[>1u" #'ignore)
     (should (equal '((kkp . t)) (mistty-alacritty-vt-collect-changes vterm)))
 
     (pcase-dolist
@@ -2059,46 +2066,45 @@
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     ;; turn on all flags of the kitty keyboard protocol
-    (mistty-alacritty-vt-process-bytes vterm "\e[>29u")
+    (mistty-alacritty-vt-process-bytes vterm "\e[>29u" #'ignore)
     (should (equal '((kkp . t))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
     ;; but only one flag was actually enabled
-    (should (equal "\e[?1u"
-                   (mistty-alacritty-vt-process-bytes vterm "\e[?u")))))
+    (should (equal '("\e[?1u") (mistty-test-process-bytes vterm "\e[?u")))))
 
 (mistty-deftest mistty-alacritty-vt-report-mouse
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     ;; turn on mouse reporting
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1000h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1000h" #'ignore)
     (should (equal '((mouse . click))
                    (mistty-alacritty-vt-collect-changes vterm)))
     ;; ask also for button events
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h" #'ignore)
     (should (equal '((mouse . drag))
                    (mistty-alacritty-vt-collect-changes vterm)))
     ;; ask for all events
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h" #'ignore)
     (should (equal '((mouse . motion))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
     ;; deactivate
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1000l")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1000l" #'ignore)
     (should (null (mistty-alacritty-vt-collect-changes vterm)))))
 
 (mistty-deftest mistty-alacritty-vt-report-show-cursor
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes vterm "\e[?25h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?25h" #'ignore)
     (should (null (mistty-alacritty-vt-collect-changes vterm)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e[?25l")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?25l" #'ignore)
     (should (equal '((cursor . nil))
                    (mistty-alacritty-vt-collect-changes vterm)))
     (should (null (mistty-alacritty-vt-collect-changes vterm)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e[?25h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?25h" #'ignore)
     (should (equal '((cursor . t))
                    (mistty-alacritty-vt-collect-changes vterm)))
     (should (null (mistty-alacritty-vt-collect-changes vterm)))))
@@ -2106,15 +2112,15 @@
 (mistty-deftest mistty-alacritty-vt-report-app-keypad
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes vterm "\e>")
+    (mistty-alacritty-vt-process-bytes vterm "\e>" #'ignore)
     (should (null (mistty-alacritty-vt-collect-changes vterm)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e=")
+    (mistty-alacritty-vt-process-bytes vterm "\e=" #'ignore)
     (should (equal '((app-keypad . t))
                    (mistty-alacritty-vt-collect-changes vterm)))
     (should (null (mistty-alacritty-vt-collect-changes vterm)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e>")
+    (mistty-alacritty-vt-process-bytes vterm "\e>" #'ignore)
     (should (equal '((app-keypad . nil))
                    (mistty-alacritty-vt-collect-changes vterm)))
     (should (null (mistty-alacritty-vt-collect-changes vterm)))))
@@ -2128,7 +2134,7 @@
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     (should (null (mistty-alacritty-vt-mouse-seq vterm 'press 1 [] 0 0)))
-    (mistty-alacritty-vt-process-bytes vterm "\e]133;A;click_events=1\a$ \e]133;B\a")
+    (mistty-alacritty-vt-process-bytes vterm "\e]133;A;click_events=1\a$ \e]133;B\a" #'ignore)
 
     ;; OSC 133 prompt with click_events is reported as prompt option.
     (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
@@ -2140,16 +2146,16 @@
     (should (equal "\e[<0;1;1m" (mistty-alacritty-vt-mouse-seq vterm 'release 1 [] 0 0)))
 
     ;; Mouse mode can be enabled and disabled independently.
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h" #'ignore)
     (should (equal '((mouse . drag)) (mistty-alacritty-vt-collect-changes vterm)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1002l")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1002l" #'ignore)
     (should (equal '((mouse . nil)) (mistty-alacritty-vt-collect-changes vterm)))
 
     ;; mouse_seq can *still* encode clicks
     (should (equal "\e[<0;1;1M" (mistty-alacritty-vt-mouse-seq vterm 'press 1 [] 0 0)))
 
-    (mistty-alacritty-vt-process-bytes vterm "\e]133;C\aecho ok\r\n\e]133;D\a")
+    (mistty-alacritty-vt-process-bytes vterm "\e]133;C\aecho ok\r\n\e]133;D\a" #'ignore)
 
     ;; mouse_seq cannot encode clicks after prompt end
     (should (null (mistty-alacritty-vt-mouse-seq vterm 'press 1 [] 0 0)))))
@@ -2159,7 +2165,7 @@
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
     ;; Send clicks and drag
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h" #'ignore)
     (should (equal '((mouse . drag))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
@@ -2207,12 +2213,12 @@
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
 
     ;; Send clicks and drag
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1002h" #'ignore)
     (should (equal '((mouse . drag))
                    (mistty-alacritty-vt-collect-changes vterm)))
 
     ;; Select SGR format
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1006h")
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1006h" #'ignore)
 
     (pcase-dolist
         (`(,expected ,action ,button ,mods ,line ,col)
@@ -2254,7 +2260,7 @@
 (mistty-deftest mistty-alacritty-vt-mouse-seq-motion-x10
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h") ;; motion
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h" #'ignore) ;; motion
 
     ;; format defaults to X10
     (pcase-dolist
@@ -2282,8 +2288,8 @@
 (mistty-deftest mistty-alacritty-vt-mouse-seq-motion-sgr
     (:features mistty-alacritty-vt :shell none)
   (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h") ; motion
-    (mistty-alacritty-vt-process-bytes vterm "\e[?1006h") ; SGR
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1003h" #'ignore) ; motion
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1006h" #'ignore) ; SGR
 
     (pcase-dolist
         (`(,expected ,action ,button ,mods ,x ,y)
@@ -2316,14 +2322,14 @@
     (mistty-alacritty-vt-enable-scrollback vterm)
 
     ;; fill the screen and scrollback
-    (mistty-alacritty-vt-process-bytes vterm "\r0")
+    (mistty-alacritty-vt-process-bytes vterm "\r0" #'ignore)
     (dotimes (i 20)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i))))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" (1+ i)) #'ignore))
 
     (should (equal 11 (mistty-alacritty-vt-scrollback-line-count vterm)))
 
     ;; without any prompt, clear scrollback clears from scrolline 0
-    (should (equal nil (mistty-alacritty-vt-process-bytes vterm "\e[3J")))
+    (should (equal nil (mistty-alacritty-vt-process-bytes vterm "\e[3J" #'ignore)))
     (should (equal 0 (mistty-alacritty-vt-scrollback-line-count vterm)))
     (should (equal '((clear-scrollback . 0))
                    (mistty-alacritty-vt-collect-changes vterm)))))
@@ -2334,13 +2340,13 @@
     (mistty-alacritty-vt-enable-scrollback vterm)
 
     ;; 3 lines before active prompt at scrolline 3
-    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n2\r\n\e]133;A\a$ \e]133;B\a")
+    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n2\r\n\e]133;A\a$ \e]133;B\a" #'ignore)
     (dotimes (i 15)
-      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "\r\n%d" i) #'ignore))
     (mistty-alacritty-vt-collect-changes vterm)
 
     (should (equal 9 (mistty-alacritty-vt-scrollback-line-count vterm)))
-    (mistty-alacritty-vt-process-bytes vterm "\e[3J")
+    (mistty-alacritty-vt-process-bytes vterm "\e[3J" #'ignore)
     (should (equal 3 (mistty-alacritty-vt-scrollback-line-count vterm)))
     (should (equal '((clear-scrollback . 3))
                    (mistty-alacritty-vt-collect-changes vterm)))))
@@ -2351,13 +2357,13 @@
     (mistty-alacritty-vt-enable-scrollback vterm)
 
     ;; 2 lines before prompt, prompt at scrolline 2, ended at scrolline 3
-    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
+    (mistty-alacritty-vt-process-bytes vterm "0\r\n1\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a" #'ignore)
     (dotimes (i 15)
-      (mistty-alacritty-vt-process-bytes vterm (format "out %d\r\n" i)))
+      (mistty-alacritty-vt-process-bytes vterm (format "out %d\r\n" i) #'ignore))
     (mistty-alacritty-vt-collect-changes vterm)
 
     (should (equal 9 (mistty-alacritty-vt-scrollback-line-count vterm)))
-    (mistty-alacritty-vt-process-bytes vterm "\e[3J")
+    (mistty-alacritty-vt-process-bytes vterm "\e[3J" #'ignore)
     (should (equal 3 (mistty-alacritty-vt-scrollback-line-count vterm)))
     (should (equal '((clear-scrollback . 3))
                    (mistty-alacritty-vt-collect-changes vterm)))))
@@ -2368,15 +2374,15 @@
     (mistty-alacritty-vt-enable-scrollback vterm)
 
     ;; fill the screen and scrollback (including a prompt)
-    (mistty-alacritty-vt-process-bytes vterm "\r0\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a")
+    (mistty-alacritty-vt-process-bytes vterm "\r0\r\n\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a" #'ignore)
     (dotimes (i 19)
-      (mistty-alacritty-vt-process-bytes vterm (format "%d\r\n" (+ i 2))))
+      (mistty-alacritty-vt-process-bytes vterm (format "%d\r\n" (+ i 2)) #'ignore))
     (mistty-alacritty-vt-collect-changes vterm)
 
     (should (equal 12 (mistty-alacritty-vt-scrollback-line-count vterm)))
 
     ;; clear scrollback clears everything from 0 because option is set
-    (mistty-alacritty-vt-process-bytes vterm "\e[3J")
+    (mistty-alacritty-vt-process-bytes vterm "\e[3J" #'ignore)
     (should (equal 0 (mistty-alacritty-vt-scrollback-line-count vterm)))
     (should (equal '((clear-scrollback . 0))
                    (mistty-alacritty-vt-collect-changes vterm)))
@@ -2393,11 +2399,11 @@
     (let ((vterm (mistty-alacritty-vt-make-vterm 20 10 nil)))
       (should (equal '((cursor . t)) (mistty-alacritty-vt-mode-alist vterm)))
 
-      (mistty-alacritty-vt-process-bytes vterm "\e[?2004h") ; bracketed paste
-      (mistty-alacritty-vt-process-bytes vterm "\e[?1049h") ; fullscreen
-      (mistty-alacritty-vt-process-bytes vterm "\e[?1000h") ; mouse click
-      (mistty-alacritty-vt-process-bytes vterm "\e[?25l")   ; hide cursor
-      (mistty-alacritty-vt-process-bytes vterm "\e[?1004h") ; report focus
+      (mistty-alacritty-vt-process-bytes vterm "\e[?2004h" #'ignore) ; bracketed paste
+      (mistty-alacritty-vt-process-bytes vterm "\e[?1049h" #'ignore) ; fullscreen
+      (mistty-alacritty-vt-process-bytes vterm "\e[?1000h" #'ignore) ; mouse click
+      (mistty-alacritty-vt-process-bytes vterm "\e[?25l" #'ignore)   ; hide cursor
+      (mistty-alacritty-vt-process-bytes vterm "\e[?1004h" #'ignore) ; report focus
 
       (let ((mode-alist (mistty-alacritty-vt-mode-alist vterm)))
         (should (alist-get 'bracketed-paste mode-alist))

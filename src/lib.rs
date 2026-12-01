@@ -144,16 +144,18 @@ fn resize(term: &mut VTermFacade, width: usize, height: usize) -> Result<()> {
 ///
 /// Return nil or a string to send back to the pty.
 #[defun]
-fn process_bytes<'e>(env: &'e Env, term: &mut VTermFacade, bytes: String) -> Result<Value<'e>> {
+fn process_bytes<'e>(
+    env: &'e Env,
+    term: &mut VTermFacade,
+    bytes: String,
+    pty_write_func: Value<'e>,
+) -> Result<()> {
+    let processor = vterm::EventProcessor::new(env, pty_write_func);
     term.processor
-        .process_bytes(&mut term.vterm, bytes.as_bytes());
+        .process_bytes(&mut term.vterm, bytes.as_bytes(), processor);
 
-    let responses = vterm::process_events(env, term.vterm.collect_accumulated_events())?;
-    if responses.is_empty() {
-        ().into_lisp(env)
-    } else {
-        responses.join("").into_lisp(env)
-    }
+    // TODO: forward errors from EventProcessor
+    Ok(())
 }
 
 /// Collect state changes accumulated since the last call to

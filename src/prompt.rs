@@ -513,7 +513,8 @@ mod tests {
         }
 
         fn process_bytes(&mut self, bytes: &[u8]) {
-            self.processor.process_bytes(&mut self.vterm, bytes);
+            self.processor
+                .process_bytes_ignore_events(&mut self.vterm, bytes);
         }
 
         fn row_to_string(&self, line: Line) -> String {

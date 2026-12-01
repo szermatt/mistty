@@ -145,25 +145,25 @@ mod tests {
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // MOUSE_REPORT_CLICK + click_events
-        processor.process_bytes(&mut vterm, b"\x1b[?1000h");
+        processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1000h");
         let opts_with_click = extract_options(&vterm, true, false).unwrap();
         assert_eq!(opts_with_click.event, MouseEvent::Normal);
         assert_eq!(opts_with_click.format, MouseFormat::Sgr);
 
         // MOUSE_DRAG + click_events
-        processor.process_bytes(&mut vterm, b"\x1b[?1002h");
+        processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1002h");
         let opts = extract_options(&vterm, true, false).unwrap();
         assert_eq!(opts.event, MouseEvent::Button);
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // MOUSE_MOTION + click_events
-        processor.process_bytes(&mut vterm, b"\x1b[?1003h");
+        processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1003h");
         let opts = extract_options(&vterm, true, false).unwrap();
         assert_eq!(opts.event, MouseEvent::Any);
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // Terminal enables SGR mouse mode explicitly (\e[?1006h)
-        processor.process_bytes(&mut vterm, b"\x1b[?1006h");
+        processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1006h");
         let opts = extract_options(&vterm, false, false).unwrap();
         assert_eq!(opts.format, MouseFormat::Sgr);
     }

@@ -148,7 +148,7 @@ fn process_bytes<'e>(env: &'e Env, term: &mut VTermFacade, bytes: String) -> Res
     term.processor
         .process_bytes(&mut term.vterm, bytes.as_bytes());
 
-    let responses = term.vterm.prepare_responses(env)?;
+    let responses = vterm::process_events(env, term.vterm.collect_accumulated_events())?;
     if responses.is_empty() {
         ().into_lisp(env)
     } else {

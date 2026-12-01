@@ -23,7 +23,7 @@ use alacritty_terminal::{
 };
 use emacs::{Env, IntoLisp, Result, Value};
 use std::cmp::min;
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 emacs::use_functions! {
     nreverse_func => "nreverse"
@@ -273,7 +273,7 @@ impl VTermOptions {
 /// Virtual Terminal for MisTTY that keeps its data in memory.
 pub(crate) struct VTerm {
     inner: Term<EventAccumulator>,
-    events: Rc<RefCell<VecDeque<Event>>>,
+    events: Rc<RefCell<Vec<Event>>>,
 
     /// Current option values.
     options: VTermOptions,
@@ -333,7 +333,7 @@ struct ModificationTracker {
 impl VTerm {
     /// Create a new terminal with the given dimensions
     pub(crate) fn new(width: usize, height: usize, options: VTermOptions) -> Self {
-        let events = Rc::new(RefCell::new(VecDeque::new()));
+        let events = Rc::new(RefCell::new(Vec::new()));
         let acc = EventAccumulator {
             events: Rc::clone(&events),
         };
@@ -699,64 +699,11 @@ impl VTerm {
         self.inner.grid().cursor.point
     }
 
-    /// Process accumulated events and prepare data to send to the PTY.
-    ///
-    /// Returns response data to be sent to the PTY.
-    ///
-    /// Some other events, like window Title events are stored for
-    /// later and returned as part of [VTerm::collect_changes].
-    ///
-    /// This should be called right after calling 'process_bytes' to
-    /// avoid delaying responses.
-    pub(crate) fn prepare_responses(&mut self, env: &Env) -> Result<Vec<String>> {
-        let mut pty_writes = vec![];
+    /// Return events accumulated while processing data.
+    pub(crate) fn collect_accumulated_events(&mut self) -> Vec<Event> {
         let mut events = self.events.borrow_mut();
-        while let Some(event) = events.pop_front() {
-            match event {
-                Event::PtyWrite(data) => {
-                    pty_writes.push(data);
-                }
-                Event::ColorRequest(index, rgb_to_seq) => {
-                    if let Some(named) = render::named_color_for_color_request(index)
-                        && let Some(color) =
-                            render::to_emacs_color_rgb(env, Color::Named(named), true)?
-                    {
-                        pty_writes.push(rgb_to_seq(color));
-                    }
-                }
-                Event::ClipboardStore(clipboard, data) => match clipboard {
-                    ClipboardType::Clipboard => {
-                        env.call(kill_new, (data,))?;
-                    }
-                    ClipboardType::Selection => {}
-                },
-                Event::ClipboardLoad(clipboard, formatter) => match clipboard {
-                    ClipboardType::Clipboard => {
-                        let data: Option<String> = env
-                            .call(current_kill, (0,))
-                            .and_then(|v| v.into_rust())
-                            .unwrap_or(None);
-                        if let Some(data) = data {
-                            pty_writes.push(formatter(&data));
-                        }
-                    }
-                    ClipboardType::Selection => {}
-                },
 
-                // Irrelevant
-                Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
-                Event::Wakeup | Event::Bell | Event::Exit | Event::ChildExit(_) => {}
-
-                // Unsupported
-                Event::TextAreaSizeRequest(_) => {}
-
-                // Intercepted in the handler
-                Event::Title(_) => {}
-                Event::ResetTitle => {}
-            };
-        }
-
-        Ok(pty_writes)
+        std::mem::take(&mut events)
     }
 
     /// Tell VTerm to report modifications above the given `target` scrolline.
@@ -1025,6 +972,57 @@ impl VTerm {
     }
 }
 
+/// Process accumulated events and prepare data to send to the PTY.
+pub(crate) fn process_events(env: &Env, events: Vec<Event>) -> Result<Vec<String>> {
+    let mut pty_writes = vec![];
+
+    for event in events {
+        match event {
+            Event::PtyWrite(data) => {
+                pty_writes.push(data);
+            }
+            Event::ColorRequest(index, rgb_to_seq) => {
+                if let Some(named) = render::named_color_for_color_request(index)
+                    && let Some(color) = render::to_emacs_color_rgb(env, Color::Named(named), true)?
+                {
+                    pty_writes.push(rgb_to_seq(color));
+                }
+            }
+            Event::ClipboardStore(clipboard, data) => match clipboard {
+                ClipboardType::Clipboard => {
+                    env.call(kill_new, (data,))?;
+                }
+                ClipboardType::Selection => {}
+            },
+            Event::ClipboardLoad(clipboard, formatter) => match clipboard {
+                ClipboardType::Clipboard => {
+                    let data: Option<String> = env
+                        .call(current_kill, (0,))
+                        .and_then(|v| v.into_rust())
+                        .unwrap_or(None);
+                    if let Some(data) = data {
+                        pty_writes.push(formatter(&data));
+                    }
+                }
+                ClipboardType::Selection => {}
+            },
+
+            // Irrelevant
+            Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
+            Event::Wakeup | Event::Bell | Event::Exit | Event::ChildExit(_) => {}
+
+            // Unsupported
+            Event::TextAreaSizeRequest(_) => {}
+
+            // Intercepted in the handler
+            Event::Title(_) => {}
+            Event::ResetTitle => {}
+        };
+    }
+
+    Ok(pty_writes)
+}
+
 /// Report changes between `before` and `mode`.
 fn mode_diff(before: TermMode, mode: TermMode) -> Vec<VTermChange> {
     let mut reports = vec![];
@@ -1134,12 +1132,12 @@ impl Dimensions for VTermDimensions {
 
 /// Accumulate terminal events and return when needed.
 pub(crate) struct EventAccumulator {
-    events: Rc<RefCell<VecDeque<Event>>>,
+    events: Rc<RefCell<Vec<Event>>>,
 }
 
 impl EventListener for EventAccumulator {
     fn send_event(&self, event: Event) {
-        self.events.borrow_mut().push_back(event);
+        self.events.borrow_mut().push(event);
     }
 }
 

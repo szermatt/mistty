@@ -710,7 +710,6 @@ impl VTerm {
     /// avoid delaying responses.
     pub(crate) fn prepare_responses(&mut self, env: &Env) -> Result<Vec<String>> {
         let mut pty_writes = vec![];
-        let mut changes = vec![];
         let mut events = self.events.borrow_mut();
         while let Some(event) = events.pop_front() {
             match event {
@@ -725,13 +724,6 @@ impl VTerm {
                         pty_writes.push(rgb_to_seq(color));
                     }
                 }
-                Event::Title(title) => {
-                    changes.push(VTermChange::Title(Some(title)));
-                }
-                Event::ResetTitle => {
-                    changes.push(VTermChange::Title(None));
-                }
-
                 Event::ClipboardStore(clipboard, data) => match clipboard {
                     ClipboardType::Clipboard => {
                         env.call(kill_new, (data,))?;
@@ -750,13 +742,19 @@ impl VTerm {
                     }
                     ClipboardType::Selection => {}
                 },
+
+                // Irrelevant
                 Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
-                Event::TextAreaSizeRequest(_) => {}
                 Event::Wakeup | Event::Bell | Event::Exit | Event::ChildExit(_) => {}
+
+                // Unsupported
+                Event::TextAreaSizeRequest(_) => {}
+
+                // Intercepted in the handler
+                Event::Title(_) => {}
+                Event::ResetTitle => {}
             };
         }
-
-        self.changes.append(&mut changes);
 
         Ok(pty_writes)
     }
@@ -1217,7 +1215,7 @@ impl<'a> Handler for HandlerProxy<'a> {
     // of the vte crate, it needs to be delegated here, too.
 
     fn set_title(&mut self, title: Option<String>) {
-        self.vterm.inner.set_title(title);
+        self.vterm.record(VTermChange::Title(title));
     }
 
     fn set_cursor_style(&mut self, s: Option<ansi::CursorStyle>) {

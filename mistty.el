@@ -3488,19 +3488,19 @@ or by :menu, in `mistty--mode-line-button-alist'."
   'mistty-toggle-buffers 'mistty-toggle "2.0.2snapshot")
 
 (defun mistty-toggle ()
-  "Toggle between the scrollback and terminal areas."
+  "Toggle between the cursor position, scrollback and terminal areas."
   (interactive)
   (mistty--check-major-mode)
   (cond
-   ;; go from terminal area to scrollback area
-   ((>= (point) mistty-sync-marker)
+   ;; go to scrollback area
+   ((= (point) (mistty-cursor))
     (when (<= mistty-sync-marker (point-min))
       (user-error "No accessible scrollback area yet"))
     (goto-char (mistty--bol mistty-sync-marker 0))
     (when (eq (current-buffer) (window-buffer (selected-window)))
       (recenter)))
 
-   ;; go from scrollback area to terminal area
+   ;; go to terminal area or to cursor
    (t
     (goto-char (mistty-cursor))
     (mistty--maybe-scroll-windows))))

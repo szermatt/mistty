@@ -981,6 +981,11 @@
   (mistty-toggle)
   (should (= (point) (mistty-cursor)))
 
+  (goto-char (pos-bol))
+  ;; point goes back to cursor
+  (mistty-toggle)
+  (should (= (point) (mistty-cursor)))
+
   ;; point goes to the line just above terminal area
   (mistty-toggle)
   (should (equal (concat

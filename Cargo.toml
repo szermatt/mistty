@@ -20,3 +20,4 @@ anyhow = "1.0.104"
 
 [patch.crates-io]
 vte = { git = 'https://github.com/szermatt/vte.git' }
+alacritty_terminal = { git = 'https://github.com/szermatt/alacritty.git', branch = 'mistty' }

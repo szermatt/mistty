@@ -1377,9 +1377,8 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
     fn reset_state(&mut self) {
         if self.vterm.mode().contains(TermMode::ALT_SCREEN) {
             self.vterm.inner.swap_alt();
-        } else {
-            self.vterm.inner.clear_screen(ClearMode::All);
         }
+        self.vterm.inner.clear_screen(ClearMode::All);
         self.clear_scrollback();
 
         let screen_top = self.vterm.scrolline_at_screen_top();
@@ -2477,7 +2476,7 @@ mod tests {
         fixture.process_bytes(b"\x1bc");
         assert!(!fixture.vterm.mode().contains(TermMode::ALT_SCREEN));
 
-        assert_eq!(vec!["line 1"], fixture.scrollback_rows());
+        assert_eq!(vec!["line 1", "line 2", "$ vim"], fixture.scrollback_rows());
         let vterm = &mut fixture.vterm;
         for line in 0..=vterm.grid().bottommost_line().0 {
             assert!(vterm.grid()[Line(line)].is_clear());

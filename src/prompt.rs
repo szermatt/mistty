@@ -193,6 +193,14 @@ impl PromptDetector {
         }
     }
 
+    /// Return the scrolline that marks the beginning of the current
+    /// prompt or output.
+    pub(crate) fn scrollback_boundary(&self) -> Scrolline {
+        self.current_prompt()
+            .map(|p| p.end.unwrap_or(p.start))
+            .unwrap_or(Scrolline(0))
+    }
+
     /// Return details about the current prompt
     pub(crate) fn current_prompt(&self) -> Option<&Prompt> {
         self.current.as_ref()

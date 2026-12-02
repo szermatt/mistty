@@ -1141,14 +1141,10 @@ impl<'a, L: EventListener> HandlerProxy<'a, L> {
     }
 
     fn clear_scrollback(&mut self) {
-        let origin = Scrolline(0);
         let limit = if self.vterm.options.allow_clearing_scrollback {
-            origin
+            Scrolline(0)
         } else {
-            self.prompt_detector
-                .current_prompt()
-                .map(|p| p.end.unwrap_or(p.start))
-                .unwrap_or(origin)
+            self.prompt_detector.scrollback_boundary()
         };
         self.vterm.clear_scrollback(limit);
     }

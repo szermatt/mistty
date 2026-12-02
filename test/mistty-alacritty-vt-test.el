@@ -1279,30 +1279,18 @@
                         "line 8")
                        (mistty-test-content :show screen-top :show-property '(term-line-wrap t))))
 
-        ;; 2. Switch to alt screen (render-screen). A full render of the
-        ;; screen is required.
+        ;; 2. Switch to alt screen (render-screen). Scrollines above
+        ;; the main screen cursor are written as scrollback, and a
+        ;; full render of the alt screen is performed at the new
+        ;; screen-top.
         (mistty-alacritty-vt-process-bytes vterm "\e[?1049h\e[HAlt screen" #'ignore)
         (goto-char screen-top)
         (pcase-let ((`(,new-top . ,scrollines)
                      (mistty-alacritty-vt-render vterm cursor 0)))
-          (should (equal 0 scrollines))
+          (should (equal 9 scrollines))
           (set-marker screen-top new-top))
         (should (equal (concat
-                        "Alt screen\n"
-                        "\n\n\n\n\n\n\n\n\n")
-                       (mistty-test-content :trim nil :show-property '(term-line-wrap t))))
-
-        ;; 3. Switch back to primary screen. A full render of the screen
-        ;; is required again.
-        (mistty-alacritty-vt-process-bytes vterm "\e[?1049l" #'ignore)
-        (goto-char (point-min))
-        (pcase-let ((`(,new-top . ,scrollines)
-                     (mistty-alacritty-vt-render vterm cursor 0)))
-          (should (equal 0 scrollines))
-          (set-marker screen-top new-top))
-        (should (equal (concat
-                        "<>12345678901234567890[\n]"
-                        "wrapped line\n"
+                        "12345678901234567890wrapped line\n"
                         "line 0\n"
                         "line 1\n"
                         "line 2\n"
@@ -1311,7 +1299,29 @@
                         "line 5\n"
                         "line 6\n"
                         "line 7\n"
-                        "line 8")
+                        "<>Alt screen\n"
+                        "\n\n\n\n\n\n\n\n\n")
+                       (mistty-test-content :trim nil :show screen-top :show-property '(term-line-wrap t))))
+
+        ;; 3. Switch back to primary screen. A full render of the screen
+        ;; from the current scrolline is required again.
+        (mistty-alacritty-vt-process-bytes vterm "\e[?1049l" #'ignore)
+        (goto-char screen-top)
+        (pcase-let ((`(,new-top . ,scrollines)
+                     (mistty-alacritty-vt-render vterm cursor 9)))
+          (should (equal 9 scrollines))
+          (set-marker screen-top new-top))
+        (should (equal (concat
+                        "12345678901234567890wrapped line\n"
+                        "line 0\n"
+                        "line 1\n"
+                        "line 2\n"
+                        "line 3\n"
+                        "line 4\n"
+                        "line 5\n"
+                        "line 6\n"
+                        "line 7\n"
+                        "<>line 8")
                        (mistty-test-content :show screen-top :show-property '(term-line-wrap t))))))))
 
 (mistty-deftest mistty-alacritty-vt-render-wrapped-partial-damage (:features mistty-alacritty-vt :shell none)

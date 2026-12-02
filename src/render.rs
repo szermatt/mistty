@@ -155,13 +155,9 @@ fn write_scrollback<'a>(
     term: &'a VTerm,
     iter: impl Iterator<Item = &'a Row<Cell>>,
 ) -> Result<usize> {
-    assert!(!term.mode().intersects(TermMode::ALT_SCREEN));
-
-    if term.grid().history_size() == 0 {
-        return Ok(0);
-    }
-    let mut as_string =
-        String::with_capacity(term.grid().history_size() * (term.grid().last_column().0 * 2 + 1));
+    let mut as_string = String::with_capacity(
+        term.main_grid().history_size() * (term.main_grid().last_column().0 * 2 + 1),
+    );
     let origin = BufferPos::point(env)?;
     let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
     let mut pos = origin;
@@ -181,6 +177,9 @@ fn write_scrollback<'a>(
             pos += 1;
             scrollines += 1;
         }
+    }
+    if pos == origin {
+        return Ok(0);
     }
     env.call(insert, (as_string,))?;
     tracker.apply(env, pos)?;

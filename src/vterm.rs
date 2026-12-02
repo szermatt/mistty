@@ -452,12 +452,25 @@ impl VTerm {
         self.base_scrolline
     }
 
-    /// Scrolline at the top of the screen, `Line(0)`, taking
+    /// Scrolline at the top of the main screen, `Line(0)`, taking
     /// history into account.
-    pub(crate) fn scrolline_at_screen_top(&self) -> Scrolline {
+    fn main_screen_top(&self) -> Scrolline {
         let grid = self.main_grid();
 
         self.base_scrolline + grid.count_scrollines(grid.topmost_line(), Line(0))
+    }
+
+    /// Scrolline at the top of the screen, `Line(0)`, taking
+    /// history into account.
+    ///
+    /// In fullscreen (alt screen) mode, this returns the scrolline at
+    /// the main screen cursor, where the fullscreen switch happened.
+    pub(crate) fn scrolline_at_screen_top(&self) -> Scrolline {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            self.scrolline_at_cursor()
+        } else {
+            self.main_screen_top()
+        }
     }
 
     /// Scrolline that correspond to the line the cursor is on on the main screen.
@@ -694,7 +707,7 @@ impl VTerm {
     ///
     /// Tracking modification only applies to the main buffer.
     pub(crate) fn track_modifications_above(&mut self, target: Scrolline) {
-        let screen_top = self.scrolline_at_screen_top();
+        let screen_top = self.main_screen_top();
         if target <= screen_top {
             self.modification_tracker = None;
             return;
@@ -894,7 +907,7 @@ impl VTerm {
         if !self.mode().intersects(TermMode::ALT_SCREEN)
             && let Some(tracker) = &self.modification_tracker
         {
-            let screen_top = self.scrolline_at_screen_top();
+            let screen_top = self.main_screen_top();
             if tracker.target > screen_top {
                 let hashes = self.hash_lines(screen_top, tracker.target);
                 if let Some(index) = std::iter::zip(&tracker.hashes, hashes)
@@ -2706,27 +2719,29 @@ mod tests {
 
         let vterm = &mut fixture.vterm;
         assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
-        assert_eq!(Scrolline(3), vterm.scrolline_at_screen_top());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
 
-        // Main screen history scrollines are not mapped while in alt screen.
+        // Main screen history and lines above cursor are not mapped while in alt screen.
         assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(0)));
         assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(1)));
         assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(2)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(3)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(4)));
 
         // Alt screen lines start at scrolline_at_screen_top().
         assert_eq!(
             Some(Line(0)),
-            vterm.terminal_line_for_scrolline(Scrolline(3))
+            vterm.terminal_line_for_scrolline(Scrolline(5))
         );
         assert_eq!(
             Some(Line(1)),
-            vterm.terminal_line_for_scrolline(Scrolline(4))
+            vterm.terminal_line_for_scrolline(Scrolline(6))
         );
         assert_eq!(
             Some(Line(2)),
-            vterm.terminal_line_for_scrolline(Scrolline(5))
+            vterm.terminal_line_for_scrolline(Scrolline(7))
         );
-        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(6)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(8)));
         assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
     }
 
@@ -2741,22 +2756,22 @@ mod tests {
 
         let vterm = &mut fixture.vterm;
         assert!(vterm.mode().contains(TermMode::ALT_SCREEN));
-        assert_eq!(Scrolline(2), vterm.scrolline_at_screen_top());
+        assert_eq!(Scrolline(5), vterm.scrolline_at_screen_top());
 
-        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(1)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(4)));
         assert_eq!(
             Some(Line(0)),
-            vterm.terminal_line_for_scrolline(Scrolline(2))
+            vterm.terminal_line_for_scrolline(Scrolline(5))
         );
         assert_eq!(
             Some(Line(2)),
-            vterm.terminal_line_for_scrolline(Scrolline(3))
+            vterm.terminal_line_for_scrolline(Scrolline(6))
         );
         assert_eq!(
             Some(Line(3)),
-            vterm.terminal_line_for_scrolline(Scrolline(4))
+            vterm.terminal_line_for_scrolline(Scrolline(7))
         );
-        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(5)));
+        assert_eq!(None, vterm.terminal_line_for_scrolline(Scrolline(8)));
     }
 
     #[test]

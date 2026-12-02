@@ -197,17 +197,13 @@ pub(crate) fn render<'a>(
 ) -> Result<Value<'a>> {
     let screen_top = vterm.scrolline_at_screen_top();
     if skip_above < screen_top {
-        vterm.with_main_screen(|vterm| -> Result<()> {
-            write_scrollback(
-                env,
-                vterm,
-                vterm
-                    .scrolline_range(max(vterm.base_scrolline(), skip_above), screen_top)
-                    .map(|(_, row)| row),
-            )?;
-
-            Ok(())
-        })?;
+        write_scrollback(
+            env,
+            vterm,
+            vterm
+                .scrolline_range(max(vterm.base_scrolline(), skip_above), screen_top)
+                .map(|(_, row)| row),
+        )?;
     }
 
     let mut render = if vterm.mode().contains(TermMode::ALT_SCREEN) {
@@ -225,7 +221,7 @@ pub(crate) fn render<'a>(
         } else {
             vterm
                 .terminal_line_for_scrolline(skip_above)
-                .unwrap_or(vterm.bottommost_line() + 1)
+                .unwrap_or(vterm.main_grid().bottommost_line() + 1)
         };
 
         let mut render = Render::init(env, vterm)?;
@@ -273,7 +269,7 @@ impl<'a> Render<'a> {
 
     /// Render the whole screen (fullscreen mode).
     fn render_screen(&mut self) -> Result<()> {
-        self.render_internal(Line(0), self.term.bottommost_line())?;
+        self.render_internal(Line(0), self.term.grid().bottommost_line())?;
         Ok(())
     }
 
@@ -332,7 +328,7 @@ impl<'a> Render<'a> {
 
             // Trim now unneeded blank lines possibly written in
             // previous operations, to render the cursor line.
-            if actual_last_line < self.term.bottommost_line() {
+            if actual_last_line < self.term.grid().bottommost_line() {
                 env.call(
                     delete_region,
                     (

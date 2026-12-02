@@ -228,11 +228,13 @@ impl PromptDetector {
     /// [PromptDetector::collect].
     pub(crate) fn end_regexp_prompt(&mut self, vterm: &mut VTerm) {
         if let Some(prompt) = &mut self.current
-            && prompt.source == PromptSource::Regexp && prompt.is_active() {
-                let end = prompt.start + 1;
-                prompt.end = Some(end);
-                vterm.track_modifications_above(end);
-            }
+            && prompt.source == PromptSource::Regexp
+            && prompt.is_active()
+        {
+            let end = prompt.start + 1;
+            prompt.end = Some(end);
+            vterm.track_modifications_above(end);
+        }
     }
 
     /// Add a new prompt and update `last_prompt_scrolline`.
@@ -284,7 +286,7 @@ impl PromptDetector {
         let Some((seen_spaces, after)) = self.spaces.take() else {
             return;
         };
-        if after != vterm.cursor_point()
+        if after != vterm.grid().cursor.point
             || vterm.mode().contains(TermMode::ALT_SCREEN)
             || seen_spaces < (vterm.columns() - 1)
         {
@@ -336,7 +338,7 @@ impl PromptDetector {
         }
     }
 
-    pub(crate) fn osc133_command_start(&mut self, vterm: &mut VTerm) {
+    pub(crate) fn osc133_command_start(&mut self, vterm: &VTerm) {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }

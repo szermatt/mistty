@@ -218,7 +218,7 @@ fn mode_alist<'a>(env: &'a Env, term: &VTermFacade) -> Result<Value<'a>> {
 /// COLUMN is a column number between 0 and `mistty-mod-last-column`.
 #[defun]
 fn cursor<'a>(env: &'a Env, term: &VTermFacade) -> Result<Value<'a>> {
-    let point = term.vterm.cursor_point();
+    let point = term.vterm.grid().cursor.point;
 
     env.cons(point.line.0, point.column.0)
 }
@@ -241,7 +241,7 @@ fn detect_dead_spaces_after_insert(
 /// Return the number of terminal lines in the scrollback.
 #[defun]
 fn scrollback_line_count(term: &mut VTermFacade) -> Result<usize> {
-    Ok(term.vterm.with_main_screen(|v| v.grid().history_size()))
+    Ok(term.vterm.main_grid().history_size())
 }
 
 /// Remove everything but the beginning of the first scrolline from

@@ -14,8 +14,7 @@ dependencies = [
 [[package]]
 name = "alacritty_terminal"
 version = "0.26.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bda177466b9524d59f1b12f0dd30b68696788e9992a7e959021c4a0ed96fcf59"
+source = "git+https://github.com/szermatt/alacritty.git?branch=mistty#ef599e180e8953ff9f8112a50617ed11ca90ef58"
 dependencies = [
  "base64",
  "bitflags",
@@ -584,7 +583,7 @@ checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 [[package]]
 name = "vte"
 version = "0.15.0"
-source = "git+https://github.com/szermatt/vte.git#7ffa9c2e332eb97f88cd6a7b5858fa7ebd78573e"
+source = "git+https://github.com/szermatt/vte.git#08a84e62d7d21368554398e76060b03364a09b24"
 dependencies = [
  "arrayvec",
  "bitflags",

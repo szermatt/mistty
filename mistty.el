@@ -4241,7 +4241,6 @@ following elements:
 - up down left right, sent as arrow keys
 - bol, eol, sent as control-A and control-E
 - `kill-line', sent as control-K
-- bs, backspace
 - del, delete
 
 The result is a vector of bytes, ready to be sent to the terminal."
@@ -4258,7 +4257,7 @@ The result is a vector of bytes, ready to be sent to the terminal."
        ;; This isn't correct if the kitty keyboard protocol is
        ;; enabled, but it's also the only thing that actually works.
        ;; TODO: find a way to make this work properly
-       ('del "\b")
+       ('del "\C-?")
        (`(repeat ,n ,seq)
         (let ((term-seq (mistty--translate-replay-seq term seq)))
           (if (> n 1)

@@ -8656,3 +8656,27 @@ preexec_functions+=(osc133_preexec)
   (execute-kbd-macro (kbd "RET"))
   (mistty-wait-for-output :str "RESULT: hello")
   (should-not mistty-fullscreen))
+
+(mistty-deftest mistty-test-fast-fs-switch
+    (:selected t :type all :shell ((bash "function testcmd {\n"
+                                         "  printf '\\e[?1049h\\e[HFS' \n"
+                                         "  read -p '> ' \n"
+                                         "  printf '\\e[?1049lMAIN\\n' \n"
+                                         "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^FS")
+  (should mistty-fullscreen)
+
+  (should (equal "$ testcmd\nFS> <><1>"
+                 (mistty-test-content
+                  :show (list (point) (mistty-cursor)))))
+
+  (mistty--send-string mistty-proc "\n")
+  (mistty-wait-for-output :start (point-min) :regexp "^MAIN\n$ ")
+
+  (should (equal "$ testcmd\nMAIN\n$ <><1>"
+                 (mistty-test-content
+                  :show (list (point) (mistty-cursor))))))
+
+

@@ -516,12 +516,17 @@ require the cursor to be at the end of the matched string."
             (lambda ()
               (save-excursion
                 (when start (goto-char start))
-                (and (search-forward-regexp regexp nil 'noerror)
-                     (or (not cursor-at-end) (= (match-end 0) (mistty-cursor)))))))
+                (if cursor-at-end
+                    (cl-block nil
+                      (prog1 nil
+                        (while (search-forward-regexp regexp nil 'noerror)
+                          (when (= (match-end 0) (mistty-cursor))
+                            (cl-return t)))))
+                  (search-forward-regexp regexp nil 'noerror)))))
       (unless condition-descr
         (setq condition-descr (format ":regexp \"%s\"" regexp)))
       (when cursor-at-end
-        (setq condition-descr (concat condition-descr " :cursor-at-end"))))
+        (setq condition-descr (concat condition-descr " :cursor-at-end t"))))
      (test
       (setq condition test)
       (setq condition-descr (format ":test %s" test)))
@@ -538,7 +543,11 @@ require the cursor to be at the end of the matched string."
               (funcall on-error)
             (mistty-test-report-issue
              (format "condition not met after %ss (wait-for-output@%s %s)"
-                     mistty-wait-for-output-timeout-s start condition-descr))))
+                     mistty-wait-for-output-timeout-s
+                     (if (markerp start)
+                         (marker-position start)
+                       start)
+                     condition-descr))))
         (if (process-live-p proc)
             (when (accept-process-output proc 0 100 t)
               (while (accept-process-output proc 0 0 t)))

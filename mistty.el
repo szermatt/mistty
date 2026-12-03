@@ -390,7 +390,7 @@ buffer and shown to the user.
 This variable is available in the work buffer.")
 
 (defvar-local mistty--need-refresh nil
-  "If true, the work buffer is known to be out-of-date.
+  "If non-nil, the work buffer is known to be out-of-date.
 
 This variable is set by `mistty--refresh' when copying data
 from the terminal to the work buffer is disabled. It signals that
@@ -398,6 +398,14 @@ from the terminal to the work buffer is disabled. It signals that
 `mistty--refresh' to true again.
 
 This variable is available in the work buffer.")
+
+(defvar-local mistty--refresh-keep-markers nil
+  "If non-nil, use a slower form of refresh that keeps marker positions.
+
+Refreshing the terminal is often done by deleting and rewriting the
+entire screen. This destroys any marker set on the terminal zone of the
+buffer. With this variable set, `mistty--refresh' uses a slower form of
+refresh tries to be clever about where markers should go.")
 
 (defvar-local mistty--truncate-timer nil
   "An idle timer that'll truncate the buffer.
@@ -1545,6 +1553,11 @@ is updated after each refresh"
   (mistty--check-major-mode)
   (setq mistty--need-refresh t))
 
+(defun mistty--maybe-stop-keeping-markers()
+  "Consider switching back to the quicker form of refresh."
+  (unless mistty--changesets
+    (setq mistty--refresh-keep-markers nil)))
+
 (defun mistty--refresh (&optional forced)
   "Copy the end of the term buffer to the work buffer.
 
@@ -1564,63 +1577,61 @@ Also updates prompt and point."
             (and mistty--need-refresh
                  (not mistty--inhibit-refresh)
                  (not mistty--inhibit)))
-    (let ((events nil))
-      (let ((inhibit-modification-hooks t)
-            (inhibit-read-only t)
-            (old-point-max (point-max))
-            (point-was-at-cursor (= (point) mistty--cursor))
-            sync-pos
-            sync-scrolline
-            on-prompt )
-        (mistty--inhibit-undo
-         (save-restriction
-           (widen)
-           (setq mistty--need-refresh nil)
-           (setq on-prompt (unless mistty-fullscreen
-                             (mistty--active-prompt)))
+    (let* ((inhibit-modification-hooks t)
+           (inhibit-read-only t)
+           (old-point-max (point-max))
+           (in-term-region (>= (point) mistty-sync-marker))
+           (at-cursor (= (point) mistty--cursor))
+           (move-to-cursor (if mistty-fullscreen
+                               ;; fullscreen; point follows cursor when in term region
+                               (or in-term-region (eq t mistty-goto-cursor-next-time))
 
-           (let ((keep-markers on-prompt))
-             (mistty-log "refresh (%s)@%s"
-                         (if keep-markers "complete" "quick")
-                         mistty--scrolline-home-num)
-             (pcase-setq `(,sync-pos ,sync-scrolline ,events)
-                           (mistty--term-sync
-                            mistty--term
-                            (current-buffer)
-                            mistty-sync-marker
-                            mistty--scrolline-home-num
-                            keep-markers
-                            mistty--cursor)))
-           (when (or (/= sync-pos mistty-sync-marker)
-                     (/= sync-scrolline mistty--scrolline-home-num))
-             (mistty--set-sync-mark sync-pos sync-scrolline))
-           (unless mistty-fullscreen
-             (mistty--post-process-prompts on-prompt))
-           ;; Move the point to the cursor, if necessary.
-           (when (process-live-p mistty-proc)
-             (if mistty-fullscreen
-                 ;; fullscreen; point follows cursor when in term region
-                 (when (or (>= (point) mistty-sync-marker)
-                           mistty-goto-cursor-next-time)
-                   (mistty-goto-cursor))
+                             ;; not fullscreen; point sometimes follows cursor
+                             (and (not (eq mistty-goto-cursor-next-time 'off))
+                                  (or mistty-goto-cursor-next-time at-cursor))))
+           (keep-markers (or mistty--refresh-keep-markers
+                             ;; do we need to keep point position?
+                             (and in-term-region
+                                  (not at-cursor)
+                                  (not move-to-cursor))))
+           sync-pos sync-scrolline events)
+      (mistty--inhibit-undo
+       (save-restriction
+         (widen)
+         (setq mistty--need-refresh nil)
+         (mistty-log "refresh (%s)@%s"
+                     (if keep-markers "keep-markers" "quick")
+                     mistty--scrolline-home-num)
+         (pcase-setq `(,sync-pos ,sync-scrolline ,events)
+                     (mistty--term-sync
+                      mistty--term
+                      (current-buffer)
+                      mistty-sync-marker
+                      mistty--scrolline-home-num
+                      keep-markers
+                      mistty--cursor))
+         (when (or (/= sync-pos mistty-sync-marker)
+                   (/= sync-scrolline mistty--scrolline-home-num))
+           (mistty--set-sync-mark sync-pos sync-scrolline))
+         (unless mistty-fullscreen
+           (mistty--post-process-prompts))))
 
-               ;; not fullscreen; point sometimes follows cursor
-               (when (and (not (eq mistty-goto-cursor-next-time 'off))
-                          (or mistty-goto-cursor-next-time point-was-at-cursor))
-                 (mistty-goto-cursor)))
-             (setq mistty-goto-cursor-next-time nil))))
-        (if mistty-fullscreen
-            (mistty--maybe-scroll-fullscreen-windows)
-          (when (> (point-max) old-point-max)
-            (mistty--maybe-scroll-window-down))))
+      ;; move point
+      (when move-to-cursor
+        (mistty-goto-cursor))
+      (setq mistty-goto-cursor-next-time nil)
+
+      ;; scroll
+      (if mistty-fullscreen
+          (mistty--maybe-scroll-fullscreen-windows)
+        (when (> (point-max) old-point-max)
+          (mistty--maybe-scroll-window-down)))
 
       (mistty--report-self-inserted-text)
       (mistty--handle-sync-events events))))
 
-(defun mistty--post-process-prompts (on-prompt)
-  "Update prompt state after syncing.
-
-If ON-PROMPT is non-nil, check if vertical cursor motion is possible."
+(defun mistty--post-process-prompts ()
+  "Update prompt state after syncing."
   (when-let* ((prompt (mistty--active-prompt))
               (scrolline (mistty--scrolline-at (mistty-cursor)))
               (prompt-end (mistty--prompt-end prompt)))
@@ -1648,6 +1659,7 @@ If ON-PROMPT is non-nil, check if vertical cursor motion is possible."
                     (mistty--prompt-input-id prompt)
                     (mistty--prompt-start prompt)
                     prompt-beg)
+        (mistty--maybe-stop-keeping-markers)
         (mistty--set-sync-mark prompt-beg (mistty--prompt-start prompt))
         (setf (mistty--prompt-realized prompt) t)
         (setq update-secondary-mode t))
@@ -1664,7 +1676,7 @@ If ON-PROMPT is non-nil, check if vertical cursor motion is possible."
       (mistty--mark-right-prompt prompt-beg)
       (mistty--mark-prompt-fields prompt prompt-beg)))
 
-  (let ((v (and on-prompt
+  (let ((v (and (mistty--active-prompt)
                 (not (mistty--can-click-to-move-p))
                 (mistty--can-move-vertically-p))))
     (unless (eq v mistty--can-move-vertically)
@@ -1927,6 +1939,7 @@ SCROLLINE is a scrolline that's currently visible on the terminal."
       (mistty-log "Deactivate prompt #%s"
                   (mistty--prompt-input-id p))
       (mistty--set-prompt mistty--prompt-cell nil)
+      (mistty--maybe-stop-keeping-markers)
       (mistty--update-secondary-mode)))
 
     (mistty--process-archived-prompts sync-pos)
@@ -2331,6 +2344,9 @@ This is meant to be added to `before-change-functions'."
     ;; Temporarily stop refreshing the work buffer while collecting
     ;; modifications.
     (setq mistty--inhibit-refresh t)
+    ;; Since the terminal zone is about to be modified, switch to the
+    ;; more expensive version of refresh that conserves markers.
+    (setq mistty--refresh-keep-markers t)
     (unless this-command
       ;; Outside of a command, use an idle timer
       ;; to later on pickup the change and send it
@@ -3613,6 +3629,7 @@ can later be created with `mistty--realize-possible-prompt'."
      mistty--term (mistty--prompt-start prompt))
     (mistty--set-prompt mistty--prompt-cell prompt)
     (setf (mistty--prompt-realized prompt) t)
+    (mistty--maybe-stop-keeping-markers)
     (mistty-log "Realized %s prompt #%s [%s-] @%s"
                 (mistty--prompt-source prompt)
                 (mistty--prompt-input-id prompt)

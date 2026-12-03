@@ -457,12 +457,15 @@
     (should (equal '((end signal)) calls))))
 
 (mistty-deftest mistty-test-kill-term-buffer-but-keep-work-buffer/alacritty (:type alacritty)
-  (mistty-send-text "echo one")
+  (mistty-run-command
+   (insert "echo one"))
   (mistty-send-and-wait-for-prompt)
   (let ((term-buffer (mistty--term-alacritty-buf mistty--term)))
+    ;; There should be one, since the buffer was modified
     (should term-buffer)
     (kill-buffer term-buffer))
-  (mistty-send-text "echo two")
+  (mistty-run-command
+   (insert "echo two"))
   (mistty-send-and-wait-for-prompt)
   (should (equal "$ echo one\none\n$ echo two\ntwo\n$"
                  (mistty-test-content))))

@@ -243,6 +243,48 @@ possible after MIN-POS."
           (setf (mistty--changeset-intervals changeset) intervals)
           base-shift)))))
 
+(defun mistty--changeset-map-modifications (changeset fn)
+  "Call FN for each modification in CHANGESET.
+
+FN is called with (cur-start cur-end orig-start orig-end), where
+CUR-START and CUR-END are positions in the current buffer,
+ORIG-START is the position in the original buffer, and ORIG-END
+is the end position in the original buffer or `end' to mean the
+end of the buffer."
+  (let ((intervals (mistty--changeset-collect changeset))
+        (last-shift 0))
+    (while intervals
+      (pcase intervals
+        ;; insert in the middle, possibly replacing a section of text
+        (`((,start inserted) (,end shift ,end-shift) . ,_)
+         (funcall fn start end (+ start last-shift) (+ end end-shift))
+         ;; processed 2 entries this loop, instead of just 1
+         (setq intervals (cdr intervals)))
+
+        ;; insert at end, delete everything after
+        (`((,start inserted) (,end deleted-to-end))
+         (funcall fn start end (+ start last-shift) 'end)
+         ;; processed 2 entries this loop, instead of just 1
+         (setq intervals (cdr intervals)))
+
+        ;; insert at end
+        (`((,start inserted))
+         (funcall fn start (point-max) (+ start last-shift) (+ start last-shift)))
+
+        ;; delete a section of original text
+        ((and `((,pos shift ,shift) . ,_)
+              (guard (> shift last-shift)))
+         (funcall fn pos pos (+ pos last-shift) (+ pos shift)))
+
+        ;; delete to the end of the original text
+        (`((,pos deleted-to-end))
+         (funcall fn pos pos (+ pos last-shift) 'end)))
+
+      ;; prepare for next loop
+      (pcase (car intervals)
+        (`(,_ shift ,shift) (setq last-shift shift)))
+      (setq intervals (cdr intervals)))))
+
 (defun mistty--changeset-modifications (changeset)
   "Return modifications to re-apply for CHANGESET.
 
@@ -251,54 +293,41 @@ the beginning position, content text that\'s inserted at beg and
 old-length the length of text deleted from beg. old-length might
 be -1 to mean delete everything from pos to the end of the
 buffer."
-  (let ((intervals (mistty--changeset-collect changeset))
-        (changes nil)
-        (last-shift 0))
-    (while intervals
-      (pcase intervals
-        ;; insert in the middle, possibly replacing a section of text
-        (`((,start inserted) (,end shift ,end-shift) . ,_)
-         (push (list (+ start last-shift)
-                     (mistty--safe-bufstring start end)
-                     (- (+ end end-shift) (+ start last-shift)))
-               changes)
-         ;; processed 2 entries this loop, instead of just 1
-         (setq intervals (cdr intervals)))
-
-        ;; insert at end, delete everything after
-        (`((,start inserted) (,end deleted-to-end))
-         (push (list (+ start last-shift)
-                     (mistty--safe-bufstring start end)
-                     -1)
-               changes)
-         ;; processed 2 entries this loop, instead of just 1
-         (setq intervals (cdr intervals)))
-
-        ;; insert at end
-        (`((,start inserted))
-         (push (list (+ start last-shift)
-                     (mistty--safe-bufstring start (point-max))
-                     0)
-               changes))
-
-        ;; delete a section of original text
-        ((and `((,pos shift ,shift) . ,_)
-              (guard (> shift last-shift)))
-         (push (list (+ pos last-shift)
-                     ""
-                     (- shift last-shift))
-               changes))
-
-        ;; delete to the end of the original text
-        (`((,pos deleted-to-end))
-         (push (list (+ pos last-shift) "" -1)
-               changes)))
-
-      ;; prepare for next loop
-      (pcase (car intervals)
-        (`(,_ shift ,shift) (setq last-shift shift)))
-      (setq intervals (cdr intervals)))
+  (let ((changes nil))
+    (mistty--changeset-map-modifications
+     changeset
+     (lambda (cur-start cur-end orig-start orig-end)
+       (push (list orig-start
+                   (mistty--safe-bufstring cur-start cur-end)
+                   (if (eq orig-end 'end) -1 (- orig-end orig-start)))
+             changes)))
     changes))
+
+(defun mistty--changeset-single-modification (changeset)
+  "Return a single modification to re-apply for CHANGESET, or nil.
+
+This function differs from `mistty--changeset-modifications' in
+that it merges all modifications into a single modification of
+the form (beg content old-length), deleting and re-inserting
+unchanged text in between if necessary.
+
+BEG is the beginning position, CONTENT is text that's inserted at
+BEG and OLD-LENGTH is the length of text deleted from BEG.
+OLD-LENGTH might be -1 to mean delete everything from BEG to the
+end of the buffer."
+  (let (first-cur-start first-orig-start last-cur-end last-orig-end)
+    (mistty--changeset-map-modifications
+     changeset
+     (lambda (cur-start cur-end orig-start orig-end)
+       (unless first-cur-start
+         (setq first-cur-start cur-start
+               first-orig-start orig-start))
+       (setq last-cur-end cur-end
+             last-orig-end orig-end)))
+    (when first-cur-start
+      (list first-orig-start
+            (mistty--safe-bufstring first-cur-start last-cur-end)
+            (if (eq last-orig-end 'end) -1 (- last-orig-end first-orig-start))))))
 
 (provide 'mistty-changeset)
 

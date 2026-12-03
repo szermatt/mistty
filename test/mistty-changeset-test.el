@@ -342,3 +342,192 @@
     (let ((cs (mistty--active-changeset)))
       (should (equal "at-end" (mistty--changeset-single-insert cs)))
       (should (eq 6 (mistty--changeset-beg cs))))))
+
+(ert-deftest mistty-changeset-test-single-modification-inserts ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (goto-char 12)
+    (insert "NEW")
+
+    (goto-char 9)
+    (insert "NEW")
+
+    (goto-char 6)
+    (insert "NEW")
+
+    (should (equal "$ abcNEWdefNEWghiNEWjklmno<<end>>" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "NEWdefNEWghiNEW" 6) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-replaces ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (goto-char 12)
+    (delete-region 12 15)
+    (insert "NEW")
+
+    (goto-char 6)
+    (delete-region 6 9)
+    (insert "NEW")
+
+    (should (equal "$ abcNEWghiNEWmno<<end>>" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "NEWghiNEW" 9) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-deletes ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 12 15)
+    (delete-region 6 9)
+
+    (should (equal "$ abcghimno<<end>>" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "ghi" 9) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-delete-after-replace ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 6 9)
+    (goto-char 6)
+    (insert "new-value")
+
+    (delete-region 18 21)
+
+    (should (equal "$ abcnew-valueghimno<<end>>" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "new-valueghi" 9) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-delete-at-end ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 6 (point-max))
+
+    (should (equal "$ abc" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "" -1) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-insert-then-delete-at-end ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 6 (point-max))
+    (goto-char 6)
+    (insert "new-value")
+
+    (should (equal "$ abcnew-value" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "new-value" -1) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-insert-skip-then-delete-at-end ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 15 (point-max))
+    (delete-region 9 12)
+    (goto-char 6)
+    (insert "new-value")
+
+    (should (equal "$ abcnew-valuedefjkl" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "new-valuedefjkl" -1) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-insert-at-end ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdef")
+    (mistty-changeset-test-setup-hook)
+
+    (goto-char 9)
+    (insert "NEW")
+
+    (should (equal "$ abcdefNEW" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(9 "NEW" 0) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-delete-then-insert-at-end ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdef")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 6 7)
+    (goto-char (point-max))
+    (insert "NEW")
+
+    (should (equal "$ abcefNEW" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal '(6 "efNEW" 3) (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-no-op ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdef")
+    (mistty-changeset-test-setup-hook)
+
+    (goto-char 6)
+    (insert "NEW")
+    (delete-region 6 9)
+
+    (should (equal "$ abcdef" (buffer-substring-no-properties (point-min) (point-max))))
+
+    (should (equal nil (mistty--changeset-single-modification (mistty--active-changeset))))))
+
+(ert-deftest mistty-changeset-test-single-modification-restricted ()
+  (ert-with-test-buffer ()
+    (insert "$ ")
+    (setq mistty-sync-marker (point))
+
+    (insert "abcdefghijklmno<<end>>")
+    (mistty-changeset-test-setup-hook)
+
+    (delete-region 6 9)
+    (goto-char 6)
+    (insert "new-value")
+
+    (delete-region 18 21)
+
+    (should (equal "$ abcnew-valueghimno<<end>>" (buffer-substring-no-properties (point-min) (point-max))))
+    (let ((cs (mistty--active-changeset)))
+      (should (equal -1 (mistty--changeset-restrict cs 10)))
+      (should (equal '(10 "valueghi" 6) (mistty--changeset-single-modification cs)))
+      (should (equal -5 (mistty--changeset-restrict cs 16)))
+      (should (equal '(18 "" 3) (mistty--changeset-single-modification cs))))))

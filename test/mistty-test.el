@@ -4226,6 +4226,7 @@
     (mistty-wait-for-output :regexp "^hel")
     (mistty--send-string mistty-proc "echo foo\n")
     (mistty-wait-for-output :regexp "^foo")
+    (mistty-wait-for-output :str "$ " :cursor-at-end t)
 
     ;; After leaving the terminal area, only the correct newlines are left.
     (should (equal (concat

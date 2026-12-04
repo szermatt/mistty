@@ -509,6 +509,9 @@ This is updated after each refresh.")
 (defvar-local mistty--cursor-ov nil
   "Overlay displaying a fake cursor at `mistty--cursor'.")
 
+(defvar-local mistty--cursor-visible t
+  "Nil if the terminal hid the cursor via DEC Private Mode 25.")
+
 (defvar-local mistty--report-focus nil
   "Report focus in/out events if non-nil.")
 
@@ -952,9 +955,7 @@ window."
                         :show-cursor
                         (lambda (show)
                           (mistty--with-live-buffer work-buffer
-                            (if show
-                                (mistty--show-cursor)
-                              (mistty--hide-cursor))))
+                            (mistty--set-cursor-visible show)))
                         :report-focus
                         (lambda (report)
                           (mistty--with-live-buffer work-buffer
@@ -991,7 +992,8 @@ exits."
   (setq mistty-bracketed-paste nil)
   (setq mistty--mouse-reporting nil)
   (setq mistty--mouse-reporting-requested nil)
-  (setq mistty--report-focus nil))
+  (setq mistty--report-focus nil)
+  (mistty--set-cursor-visible t))
 
 (defun mistty--request-mouse-reporting (val)
   "Set mouse reporting VAL.
@@ -1656,18 +1658,22 @@ Also updates prompt and point."
   "Update `mistty--cursor-ov' to show the position of `mistty--cursor'."
   (when-let* ((ov mistty--cursor-ov)
               (pos mistty--cursor))
-    (if (save-excursion
-          (goto-char pos)
-          (eolp))
-        (progn
-          (move-overlay ov pos pos)
-          (overlay-put ov 'face nil)
-          (overlay-put ov 'after-string
-                       (propertize " " 'face 'mistty-cursor-face 'cursor t)))
-
+    (cond
+     ((not mistty--cursor-visible)
+      (move-overlay ov pos pos)
+      (overlay-put ov 'face nil)
+      (overlay-put ov 'after-string nil))
+     ((save-excursion
+        (goto-char pos)
+        (eolp))
+      (move-overlay ov pos pos)
+      (overlay-put ov 'face nil)
+      (overlay-put ov 'after-string
+                   (propertize " " 'face 'mistty-cursor-face 'cursor t)))
+     (t
       (move-overlay ov pos (1+ pos))
       (overlay-put ov 'face 'mistty-cursor-face)
-      (overlay-put ov 'after-string nil))))
+      (overlay-put ov 'after-string nil)))))
 
 (defun mistty--post-process-prompts ()
   "Update prompt state after syncing."
@@ -4788,6 +4794,14 @@ local value. `mistty--show-cursor' then restores the global
 value.
 
 Used in `mistty--hide-cursor' and `mistty--show-cursor'.")
+
+(defun mistty--set-cursor-visible (show)
+  "Update cursor visibility according to terminal state SHOW."
+  (setq mistty--cursor-visible show)
+  (if show
+      (mistty--show-cursor)
+    (mistty--hide-cursor))
+  (mistty--update-cursor-overlay))
 
 (defun mistty--hide-cursor ()
   "Temporarily hide the cursor.

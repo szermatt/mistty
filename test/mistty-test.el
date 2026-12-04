@@ -1534,38 +1534,6 @@
   (mistty-test-goto "1 * 1")
   (mistty-test-goto "3 * 3"))
 
-(mistty-deftest mistty-test-edit-without-prompt ( :type all)
-  (mistty-send-text "echo hello, world")
-  (mistty-send-and-wait-for-prompt)
-  (let ((before-send (point)) after-line-10)
-    (mistty-send-text "for i in {1..100} ; do echo \"line $i\"; done | more")
-    (mistty-send-command)
-    (mistty-wait-for-output
-     :test (lambda ()
-             (goto-char before-send)
-             (search-forward "line 10" nil 'no-error)))
-    (setq after-line-10 (point-marker))
-    ;; wait for more's prompt
-    (mistty-wait-for-output
-     :test (lambda ()
-             (goto-char after-line-10)
-             (search-forward-regexp "^[^l]" nil 'no-error)))
-
-    ;; edit from prompt to line 10
-    (mistty-run-command
-     (goto-char (point-min))
-     (while (search-forward "line" after-line-10 'noerror)
-       (replace-match "replacement"))))
-
-  ;; lines 1-10 are now called replacement
-  (mistty-test-goto "replacement 1\nreplacement 2\n")
-  (mistty-test-goto "replacement 9\nreplacement 10\nline 11\nline 12\n")
-
-  ;; quit more and go back to the normal prompt
-  (mistty-send-and-wait-for-prompt
-   :send (lambda () (mistty--send-string mistty-proc "q"))
-   :start (mistty-test-pos-after "line 23")))
-
 (ert-deftest mistty-test-last-non-ws ()
   (ert-with-test-buffer ()
     (insert "This is a test\t   \r\n   \n  \t ")
@@ -6910,6 +6878,156 @@ preexec_functions+=(osc133_preexec)
                  (mistty-test-content
                   :start mistty-sync-marker
                   :end (mistty-test-pos "\n~")
+                  :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-no-prompt-replay-insert (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt ' val; echo \"VAL=$val\"")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt <><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (insert "hello, world"))
+  (mistty-wait-for-output :start (point-min) :str "hello, world" :cursor-at-end t)
+
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-send-command)
+  (mistty-wait-for-output :str "VAL=hello, world"))
+
+(mistty-deftest mistty-test-no-prompt-replay-delete (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt ' val; echo \"VAL=$val\"")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1))
+
+  (mistty-wait-for-output :str "hello, " :cursor-at-end t)
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt hello, <><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-send-command)
+  (mistty-wait-for-output :str "VAL=hello,"))
+
+(mistty-deftest mistty-test-no-prompt-replay-delete-to-eol (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt '")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ read -p 'prompt '\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   ;; Deleting to (point-max) also deletes any final newline not
+   ;; returned by mistty-test-content. This shouldn't matter.
+   (delete-region (mistty-test-pos-after "hello, wo") (point-max)))
+
+  (mistty-wait-for-output :str "hello, wo" :cursor-at-end t)
+  (should (equal "$ read -p 'prompt '\nprompt hello, wo<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-no-prompt-replay-insert-wrong-pos (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt '")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ read -p 'prompt '\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-test-goto-after "hello")
+  (should (equal "$ read -p 'prompt '\nprompt hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (insert "OOK"))
+
+  (should (equal "$ read -p 'prompt '\nprompt hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-no-prompt-replay-delete-wrong-pos (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt '")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ read -p 'prompt '\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-test-goto-after "hello")
+  (should (equal "$ read -p 'prompt '\nprompt hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1))
+
+  (should (equal "$ read -p 'prompt '\nprompt <>hello, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-no-prompt-replay-replace (:type all :shell bash)
+  (mistty-send-text "read -p 'prompt ' val; echo \"VAL=$val\"")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1)
+   (insert "le monde"))
+
+  (mistty-wait-for-output :str "le monde")
+  (should (equal "$ read -p 'prompt ' val; echo \"VAL=$val\"\nprompt hello, le monde<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-send-command)
+  (mistty-wait-for-output :str "VAL=hello, le monde"))
+
+(mistty-deftest mistty-test-no-prompt-replay-multiline-delete (:type all :shell bash)
+  (mistty-send-text "printf 'line 1\\nline 2\\n'; read -p 'prompt '")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^prompt ")
+  (should-not mistty-fullscreen)
+  (should-not (mistty--active-prompt))
+  (mistty-send-text "hello, world")
+
+  (should (equal "line 1\nline 2\nprompt hello, world<><1>"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (delete-region mistty-sync-marker (point)))
+  (mistty-wait-for-output :str "prompt " :cursor-at-end t)
+
+  ;; The replay refuses to delete past the beginning of the current
+  ;; line, so previous lines are preserved and only the text on the
+  ;; current line is deleted (read stops deleting at the prompt).
+  (should (equal "line 1\nline 2\nprompt <><1>"
+                 (mistty-test-content
+                  :start mistty-sync-marker
                   :show (list (point) (mistty-cursor))))))
 
 (mistty-deftest mistty-translate-replay-seq (:type all)

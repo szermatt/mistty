@@ -2832,17 +2832,18 @@ immediately and this function returns nil instead of a interaction."
               (backstage-beg (+ beg (- mistty-sync-marker) 1)))
           (unwind-protect
               (with-current-buffer backstage
-                ;; An old-length of -1 means 'to EOB', but in this
-                ;; context, the best we can do is 'to cursor'.
-                (when (< old-length 0)
-                  (setq old-length (- (mistty-cursor) backstage-beg))
-                  (mistty-log "Actual old-length=%s" old-length))
-
-                ;; Refuse deleting past newlines
                 (goto-char (mistty-cursor))
-                (when (search-backward "\n" backstage-beg 'noerror)
-                  (setq old-length (- (mistty-cursor) (1+ (point))))
-                  (mistty-log "Adjusted old-length=%s" old-length)))
+                (let ((bol (pos-bol)))
+                  ;; An old-length of -1 means 'to EOB', but in this
+                  ;; context, the best we can do is 'to cursor'.
+                  (when (< old-length 0)
+                    (setq old-length (- (mistty-cursor) (max backstage-beg bol)))
+                    (mistty-log "Actual old-length=%s" old-length))
+
+                  ;; Refuse deleting past the beginning of the current line
+                  (when (< backstage-beg bol)
+                    (setq old-length (- (mistty-cursor) bol))
+                    (mistty-log "Adjusted old-length=%s" old-length))))
             (mistty--delete-backstage backstage)))
 
         (unless (> old-length 0)
@@ -3120,46 +3121,24 @@ Return non-nil if a change was picked up to be replayed."
                      (mistty--changeset-id cs)
                      (mistty--changeset-beg cs)
                      (mistty--changeset-end cs))
-         (cl-block nil
-           ;; In fullscreen mode or on a special prompt, replay is
-           ;; possible, though limited. limited-replay-interaction
-           ;; takes ownership of CS and will release it, even if it
-           ;; abandons it.
-           (when (or mistty-fullscreen mistty--special-prompt)
-             (mistty--enqueue
-              mistty--queue (mistty--limited-replay-interaction cs))
-             (cl-return))
-
+         (cond
            ;; We can replay changes normally while on a prompt.
            ;; enqueue-replay takes ownership of CS.
-           (when (mistty--active-prompt)
-             (mistty--enqueue-replay cs)
-             (cl-return))
+           ((and (mistty--active-prompt) (not mistty--special-prompt))
+             (mistty--enqueue-replay cs))
 
            ;; Create a prompt, if possible, then replay.
-           (when-let* ((prompt (mistty--changeset-possible-prompt cs)))
-             (when (mistty--changeset-restrict cs (mistty--bol (mistty-cursor)))
-               (mistty--realize-possible-prompt prompt)
-               (mistty--enqueue-replay cs)
-               (cl-return)))
+           ((and (mistty--changeset-possible-prompt cs)
+                 (mistty--changeset-restrict cs (mistty--bol (mistty-cursor))))
+            (mistty--realize-possible-prompt (mistty--changeset-possible-prompt cs))
+            (mistty--enqueue-replay cs))
 
-           ;; Just keep the change as part of scrollback, if they're
-           ;; not too close to the bottom.
-           (when (and (not mistty-fullscreen)
-                      (< (mistty--changeset-end cs)
-                         ;; modifiable limit
-                         (mistty--bol (point-max) -5))
-                      (not mistty--need-refresh))
-            (when-let* ((pos (mistty--bol (mistty--changeset-end cs) 3))
-                        (scrolline (mistty--scrolline-at pos)))
-              (mistty--set-sync-mark pos scrolline)
-              (mistty--release-changeset cs)
-              (mistty--refresh-after-changeset)
-              (cl-return)))
-
-           ;; Abandon the change and force a refresh to overwrite it.
-           (mistty--release-changeset cs)
-           (mistty--refresh-after-changeset 'force)))))))
+           ;; Outside of a prompt, replay is still possible, though
+           ;; limited. limited-replay-interaction takes ownership of
+           ;; CS and will release it, even if it ends up abandoning
+           ;; it.
+           (t (mistty--enqueue
+               mistty--queue (mistty--limited-replay-interaction cs)))))))))
 
 (defun mistty--cursor-to-point-interaction ()
   "Build a `mistty--interact' to move the cursor to the point."
@@ -3624,8 +3603,8 @@ can later be created with `mistty--realize-possible-prompt'."
           (prev-prompt (car (mistty--prompt-cell-archive mistty--prompt-cell))))
       (if (or
            (and
-            ;; there's no active prompt
             (null (mistty--active-prompt))
+            (not mistty-fullscreen)
 
             ;; not in a continuation line
             (= scrolline-start (pos-bol))
@@ -3726,7 +3705,7 @@ This function skips spaces marked with ==\'mistty-skip, depending
 on the direction of the last move.
 
 This is meant to be added to `pre-redisplay-functions'"
-  (when (and (not mistty-fullscreen)
+  (when (and (mistty--active-prompt)
              mistty-proc
              (process-live-p mistty-proc))
     (let (pos last-pos move-to)

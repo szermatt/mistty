@@ -782,14 +782,12 @@ This map is active whenever the current buffer is in MisTTY mode."
 
   (setq mistty--cursor (copy-marker (point-min)))
   (set-marker-insertion-type mistty--cursor t)
-  (setq mistty--cursor-ov (make-overlay (point-min) (point-min) nil t t))
-  (mistty--update-cursor-overlay)
   (setq mistty-sync-marker (point-max-marker))
   (mistty--init-scrolline mistty-sync-marker 0)
   (setq mistty--sync-ov (make-overlay mistty-sync-marker (point-max) nil nil 'rear-advance))
   (overlay-put mistty--sync-ov 'wrap-prefix "")
   (overlay-put mistty--sync-ov 'line-number-disable t)
-  (setq mistty--ignored-overlays (list mistty--sync-ov mistty--cursor-ov))
+  (setq mistty--ignored-overlays (list mistty--sync-ov))
   (setq-local mistty--prompt-cell (mistty--make-prompt-cell))
   (setq-local beginning-of-defun-function #'mistty-beginning-of-defun)
   (setq-local end-of-defun-function #'mistty-end-of-defun)
@@ -841,6 +839,28 @@ differently from modifications made inside of the synced region."
     (unless (window-system)
       (setq left-margin-width (default-value 'left-margin-width)))
     (overlay-put mistty--sync-ov 'line-prefix nil)))
+
+(define-minor-mode mistty-cursor-mode
+  "Display a fake cursor at the terminal cursor position.
+
+This makes the position of the terminal cursor visible even when
+Emacs point is elsewhere in the buffer."
+  :init-value nil
+  (unless (derived-mode-p 'mistty-mode)
+    (error "Mistty-cursor-mode only meaningful on MisTTY buffers"))
+  (if mistty-cursor-mode
+      ;; turn on
+      (progn
+        (unless mistty--cursor-ov
+          (setq mistty--cursor-ov (make-overlay (point-min) (point-min) nil t t))
+          (cl-pushnew mistty--cursor-ov mistty--ignored-overlays))
+        (mistty--update-cursor-overlay))
+    ;; turn off
+    (when mistty--cursor-ov
+      (delete-overlay mistty--cursor-ov)
+      (setq mistty--ignored-overlays
+            (delq mistty--cursor-ov mistty--ignored-overlays))
+      (setq mistty--cursor-ov nil))))
 
 (defun mistty--check-major-mode ()
   "Asserts that the current buffer is the work buffer."

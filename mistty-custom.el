@@ -418,8 +418,8 @@ You can turn this off completely by setting
   '((t (:inherit default :foreground "#1b345a" :inverse-video t)))
   "Face used to display the fake terminal cursor.
 
-This face is used to show the position of the terminal cursor in
-the buffer."
+This face is used by `mistty-cursor-mode' to show the position of
+the terminal cursor in the buffer."
   :group 'mistty)
 
 (defcustom mistty-buffer-maximum-size 8192

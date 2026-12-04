@@ -9300,12 +9300,29 @@ preexec_functions+=(osc133_preexec)
   (ert-with-test-buffer ()
     (mistty-mode)
 
-    (should (overlayp mistty--cursor-ov))
-    (should (memq mistty--cursor-ov mistty--ignored-overlays))))
+    (should-not mistty-cursor-mode)
+    (should-not mistty--cursor-ov)
+
+    (mistty-cursor-mode 1)
+    (should mistty-cursor-mode)
+    (let ((ov mistty--cursor-ov))
+      (should (overlayp ov))
+      (should (memq ov mistty--ignored-overlays))
+
+      (mistty-cursor-mode -1)
+      (should-not mistty-cursor-mode)
+      (should-not mistty--cursor-ov)
+      (should-not (overlay-buffer ov))
+      (should-not (memq ov mistty--ignored-overlays)))))
+
+(ert-deftest mistty-test-fake-cursor-mode-requires-mistty ()
+  (ert-with-test-buffer ()
+    (should-error (mistty-cursor-mode 1))))
 
 (ert-deftest mistty-test-fake-cursor-at-eob ()
   (ert-with-test-buffer ()
     (mistty-mode)
+    (mistty-cursor-mode 1)
 
     (should (= (overlay-start mistty--cursor-ov) (point-min)))
     (should (= (overlay-end mistty--cursor-ov) (point-min)))
@@ -9317,6 +9334,7 @@ preexec_functions+=(osc133_preexec)
 (ert-deftest mistty-test-fake-cursor-insert-before ()
   (ert-with-test-buffer ()
     (mistty-mode)
+    (mistty-cursor-mode 1)
 
     (goto-char mistty--cursor)
     (insert "hello")
@@ -9327,6 +9345,7 @@ preexec_functions+=(osc133_preexec)
 (ert-deftest mistty-test-fake-cursor-at-character ()
   (ert-with-test-buffer ()
     (mistty-mode)
+    (mistty-cursor-mode 1)
     (insert "hello")
 
     ;; Moving cursor onto a character highlights that 1 character.
@@ -9338,11 +9357,9 @@ preexec_functions+=(osc133_preexec)
 
 (mistty-deftest mistty-test-fake-cursor-display (:turtles t :selected t :type all)
   (mistty-send-text "echo hello")
-  (should (equal "$ echo hello<><1>"
-                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+  (mistty-cursor-mode 1)
+  (goto-char (point-min)) ;; move point away so fake cursor is visible
 
-  (goto-char (point-min)) ;; move point away so cursor is visible
-  
   (turtles-with-grab-buffer (:trim nil)
     (goto-char (point-min))
     (search-forward "$ echo hello")
@@ -9352,15 +9369,13 @@ preexec_functions+=(osc133_preexec)
     (should (equal (color-values (foreground-color-at-point))
                    (color-values (face-background 'default)))))
 
-  (goto-char (mistty-cursor))
   (mistty-send-key 5 (kbd "<left>"))
   (mistty-wait-for-output
    :test (lambda ()
-           (equal "$ echo <><1>hello"
-                  (mistty-test-content :show (list (point) (mistty-cursor))))))
+           (equal "$ echo <>hello"
+                  (mistty-test-content :show (mistty-cursor)))))
 
-  (goto-char (point-min)) ;; move point away
-  
+
   (turtles-with-grab-buffer ()
     (goto-char (point-min))
     (search-forward "$ echo ")
@@ -9375,4 +9390,44 @@ preexec_functions+=(osc133_preexec)
     (should (equal (color-values (background-color-at-point))
                    (color-values (face-background 'default))))))
 
+(mistty-deftest mistty-test-fake-cursor-mode-toggle (:turtles t :selected t :type all)
+  (mistty-send-text "echo hello")
 
+  (mistty-send-key 5 (kbd "<left>"))
+  (mistty-wait-for-output
+   :test (lambda ()
+           (equal "$ echo <>hello"
+                  (mistty-test-content :show (mistty-cursor)))))
+
+  (mistty-cursor-mode 1)
+  (goto-char (point-min)) ;; move point away
+
+  (turtles-with-grab-buffer ()
+    (goto-char (point-min))
+    (search-forward "$ echo ")
+    (should (equal (char-after) ?h))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values "#1b345a"))))
+
+  (mistty-cursor-mode -1)
+  (turtles-with-grab-buffer ()
+    (goto-char (point-min))
+    (search-forward "$ echo ")
+    (should (equal (char-after) ?h))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values (face-background 'default)))))
+
+  (mistty-send-key 1 (kbd "<right>"))
+  (mistty-wait-for-output
+   :test (lambda ()
+           (equal "$ echo h<>ello"
+                  (mistty-test-content :show (mistty-cursor)))))
+
+  ;; re-enabling mode shows fake cursor at the new position
+  (mistty-cursor-mode 1)
+  (turtles-with-grab-buffer ()
+    (goto-char (point-min))
+    (search-forward "$ echo h")
+    (should (equal (char-after) ?e))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values "#1b345a")))))

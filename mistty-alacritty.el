@@ -812,7 +812,7 @@ CURSOR-MARKER is updated to the cursor position."
           ;; Sync or render
           (cond
            ;; direct mode, in fullscreen and outside of a prompt
-           ((or (mistty--term-alacritty-fs term) (not keep-markers))
+           ((not keep-markers)
             (mistty--with-live-buffer dest-buffer
               (let ((old-point (when (< (point) sync-pos (point-max))
                                  (point))))
@@ -825,8 +825,6 @@ CURSOR-MARKER is updated to the cursor position."
                               (- new-scrolline sync-scrolline))
                   (set-marker sync-pos new-start)
                   (setq sync-scrolline new-scrolline))
-                (when (mistty--term-alacritty-fs term)
-                  (put-text-property sync-pos (point-max) 'read-only t))
                 (if old-point
                     (goto-char old-point)
                   (goto-char cursor-marker)))))
@@ -885,8 +883,6 @@ the buffer after sync."
   (let* ((vterm (mistty--term-alacritty-vterm term))
          (render-buf (mistty--term-alacritty-get-or-create-buf term))
          (mode-alist (mistty-alacritty-vt-mode-alist vterm)))
-    (when (alist-get 'fullscreen mode-alist)
-      (error "Terminal entered fullscreen mode; replay not possible"))
     (setq mistty-bracketed-paste (alist-get 'bracketed-paste mode-alist))
 
     ;; replace-region-contents updates markers automatically

@@ -6945,16 +6945,196 @@ preexec_functions+=(osc133_preexec)
               "-UUU:**- F1  test-mode-line   Top  (misTTY [_]) --------------------------------")
              (mistty-test-trim-mode-line)))))
 
-(mistty-deftest mistty-test-read-only-fullscreen (:selected t :type all)
-  (mistty--send-string
-   mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049lPROMPT\\n'")
+(mistty-deftest mistty-test-fullscreen-replay-insert
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
   (mistty-send-command)
   (mistty-wait-for-output :start (point-min) :regexp "^FS")
   (should mistty-fullscreen)
 
-  (goto-char (1+ mistty-sync-marker))
-  (should (get-text-property (point) 'read-only))
-  (should-error (insert "test") :type 'text-read-only))
+  (should (equal "$ testcmd\nFS: <><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (insert "hello, world"))
+  (mistty-wait-for-output :start (point-min) :str "hello, world" :cursor-at-end t)
+
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-fullscreen-replay-delete
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1))
+
+  (mistty-wait-for-output :str "hello, " :cursor-at-end t)
+  (should (equal "$ testcmd\nFS: hello, <><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-fullscreen-replay-delete-to-eol
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   ;; Deleting to (point-max) also deletes any final newline not
+   ;; returned by mistty-test-content. This shouldn't matter.
+   (delete-region (mistty-test-pos-after "hello, wo") (point-max)))
+
+  (mistty-wait-for-output :str "hello, wo" :cursor-at-end t)
+  (should (equal "$ testcmd\nFS: hello, wo<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-fullscreen-replay-insert-wrong-pos
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^FS")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+  
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-test-goto-after "hello")
+  (should (equal "$ testcmd\nFS: hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (insert "OOK"))
+
+  (should (equal "$ testcmd\nFS: hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+
+(mistty-deftest mistty-test-fullscreen-replay-delete-wrong-pos
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :start (point-min) :regexp "^FS")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+  
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-test-goto-after "hello")
+  (should (equal "$ testcmd\nFS: hello<>, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1))
+
+  (should (equal "$ testcmd\nFS: <>hello, world<1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+
+(mistty-deftest mistty-test-fullscreen-replay-replace
+    (:type all :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' \n"
+                             "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (mistty-run-command
+   (backward-kill-word 1)
+   (insert "le monde"))
+
+  (mistty-wait-for-output :str "le monde")
+  (should (equal "$ testcmd\nFS: hello, le monde<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-fullscreen-replay-multiline-delete (:type all)
+  (mistty-send-text "vi")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^~")
+  (should mistty-fullscreen)
+  (mistty--send-string mistty-proc "i")
+  (mistty-wait-for-output :str "-- INSERT --")
+  (mistty-send-text "line 1\nline 2\nline 3")
+  (mistty-send-key 2 (kbd "<left>"))
+  (mistty-wait-for-output :str "line" :cursor-at-end t)
+
+  (should (equal "line 1\nline 2\nline<><1> 3"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :end (mistty-test-pos "\n~")
+                  :show (list (point) (mistty-cursor)))))
+  (mistty-run-command
+   (delete-region (point-min) (point)))
+  (mistty-wait-for-output :regexp "^ 3")
+
+  ;; While in this specific context multiline deletes would work, the
+  ;; replay refused to do it and just deleted to the beginning of the
+  ;; current line.
+  (should (equal "line 1\nline 2\n<><1> 3"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :end (mistty-test-pos "\n~")
+                  :show (list (point) (mistty-cursor))))))
+
+(mistty-deftest mistty-test-fullscreen-replay-multiline-insert (:type all)
+  (mistty-send-text "vi")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^~")
+  (should mistty-fullscreen)
+  (mistty--send-string mistty-proc "i")
+  (mistty-wait-for-output :str "-- INSERT --")
+  (mistty-send-text "line 1\nline 2\nline 3")
+  (mistty-send-key 2 (kbd "<left>"))
+  (mistty-wait-for-output :str "line" :cursor-at-end t)
+
+  (should (equal "line 1\nline 2\nline<><1> 3"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :end (mistty-test-pos "\n~")
+                  :show (list (point) (mistty-cursor)))))
+  (mistty-run-command
+   (insert " (A\nB\nC)"))
+  (mistty-wait-for-output :str "C)" :cursor-at-end t)
+
+  (should (equal "line 1\nline 2\nline (A\nB\nC)<><1> 3"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :end (mistty-test-pos "\n~")
+                  :show (list (point) (mistty-cursor))))))
 
 (mistty-deftest mistty-translate-replay-seq (:type all)
   ;; eterm always sends application-mode cursor keys while alacritty

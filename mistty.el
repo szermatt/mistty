@@ -1583,13 +1583,8 @@ Also updates prompt and point."
            (old-point-max (point-max))
            (in-term-region (>= (point) mistty-sync-marker))
            (at-cursor (= (point) mistty--cursor))
-           (move-to-cursor (if mistty-fullscreen
-                               ;; fullscreen; point follows cursor when in term region
-                               (or in-term-region (eq t mistty-goto-cursor-next-time))
-
-                             ;; not fullscreen; point sometimes follows cursor
-                             (and (not (eq mistty-goto-cursor-next-time 'off))
-                                  (or mistty-goto-cursor-next-time at-cursor))))
+           (move-to-cursor (and (not (eq mistty-goto-cursor-next-time 'off))
+                                  (or mistty-goto-cursor-next-time at-cursor)))
            (keep-markers (or mistty--refresh-keep-markers
                              ;; do we need to keep point position?
                              (and in-term-region
@@ -2086,22 +2081,17 @@ the string can safely be sent to the process."
         (user-error "Newlines not supported in this context"))
 
       (mistty--check-major-mode)
-      (if (not mistty-fullscreen)
-          (progn
-            (mistty-before-positional)
-            (mistty--enqueue
-             mistty--queue
-             (mistty--interact newline (interact)
-               (if mistty-bracketed-paste
-                   (progn
-                     (setq mistty-goto-cursor-next-time t)
-                     (mistty--interact-send interact nl-seq)
-                     (mistty--interact-done))
-                 (insert nls)
-                 (mistty--interact-done)))))
-
-        ;; fullscreen
-        (mistty--send-string mistty-proc nl-seq)))))
+      (mistty-before-positional)
+      (mistty--enqueue
+       mistty--queue
+       (mistty--interact newline (interact)
+         (if mistty-bracketed-paste
+             (progn
+               (setq mistty-goto-cursor-next-time t)
+               (mistty--interact-send interact nl-seq)
+               (mistty--interact-done))
+           (insert nls)
+           (mistty--interact-done)))))))
 
 (defun mistty-positional-p (key)
   "Return non-nil if KEY is a positional key.
@@ -2200,30 +2190,23 @@ buffers."
   (mistty--require-proc)
   (mistty-log "KEY %s %s" (key-description key) n)
   (let* ((positional (or positional (mistty-positional-p key))))
-    (cond
-     ((not mistty-fullscreen)
-      (mistty--pickup-changes)
-      (when (and positional
-                 (not (and (eq this-command 'mistty-self-insert)
-                           (eq last-command 'mistty-self-insert))))
-        (mistty-before-positional))
-      (mistty--enqueue
-       mistty--queue
-       (mistty--interact send-key (interact)
-         (when (eq this-command 'mistty-self-insert)
-           (unless mistty--self-insert-line
-             (setq mistty--self-insert-line
-                   (cons (mistty--distance (mistty--bol (point)) (point)) nil)))
-           (push translated-key (cdr mistty--self-insert-line)))
-         (setq mistty-goto-cursor-next-time t)
-         (mistty--maybe-add-key-to-undo n key (mistty-cursor))
-         (mistty--interact-send interact translated-key)
-         (mistty--interact-done))))
-
-     ((process-live-p mistty-proc)
-      (mistty--send-string mistty-proc translated-key))
-
-     (t (user-error "No live process")))))
+    (mistty--pickup-changes)
+    (when (and positional
+               (not (and (eq this-command 'mistty-self-insert)
+                         (eq last-command 'mistty-self-insert))))
+      (mistty-before-positional))
+    (mistty--enqueue
+     mistty--queue
+     (mistty--interact send-key (interact)
+       (when (eq this-command 'mistty-self-insert)
+         (unless mistty--self-insert-line
+           (setq mistty--self-insert-line
+                 (cons (mistty--distance (mistty--bol (point)) (point)) nil)))
+         (push translated-key (cdr mistty--self-insert-line)))
+       (setq mistty-goto-cursor-next-time t)
+       (mistty--maybe-add-key-to-undo n key (mistty-cursor))
+       (mistty--interact-send interact translated-key)
+       (mistty--interact-done)))))
 
 (defun mistty-send-C-r (n)
   "Send Control r to the terminal, usually backward history search.
@@ -2333,9 +2316,7 @@ buffers."
   "Prepare for allowing modifications on the work buffer up to END.
 
 This is meant to be added to `before-change-functions'."
-  (when (and (not mistty-fullscreen)
-           mistty-sync-marker
-           (>= end mistty-sync-marker))
+  (when (and mistty-sync-marker (>= end mistty-sync-marker))
     (unless (mistty--active-changeset)
       (mistty--activate-changeset
        :command (if (eq this-command t)
@@ -3094,6 +3075,7 @@ post-command hook."
       (unless (mistty--pickup-changes)
         (when (and point-moved
                    (>= (point) mistty-sync-marker)
+                   (mistty--active-prompt)
                    (process-live-p mistty-proc)
                    (not mistty--inhibit)
                    (not mistty--special-prompt)
@@ -3151,7 +3133,7 @@ Return non-nil if a change was picked up to be replayed."
                               ;; append to existing interaction
                               (mistty--call-interact last-interaction 'replay cs))
                    (mistty--enqueue mistty--queue
-                                    (if mistty--special-prompt
+                                    (if (or mistty--special-prompt mistty-fullscreen)
                                         (mistty--limited-replay-interaction cs)
                                       (mistty--replay-interaction cs))))))
 
@@ -3184,13 +3166,19 @@ Might modify CS before allowing replay."
      ;; leave all modifications if there's enough of an unmodified
      ;; section at the end. moving the sync mark is only possible
      ;; as long as the term and work buffers haven't diverged.
-     ((and (< (mistty--changeset-end cs)
+     ((and (not mistty-fullscreen)
+           (< (mistty--changeset-end cs)
               ;; modifiable limit
               (mistty--bol (point-max) -5))
            (not mistty--need-refresh))
       (let* ((pos (mistty--bol (mistty--changeset-end cs) 3))
              (scrolline (mistty--scrolline-at pos)))
         (mistty--set-sync-mark pos scrolline)))
+
+     ((and mistty-fullscreen
+           (equal (mistty-cursor)
+                  (mistty--changeset-end cs)))
+      (setq replay t))
 
      (t ;; revert everything
 
@@ -3471,7 +3459,6 @@ Width and height are limited to `mistty-min-terminal-width' and
 (defun mistty--enter-fullscreen (work-buffer)
   "Make WORK-BUFFER enter fullscreen mode."
   (mistty--with-live-buffer work-buffer
-    (mistty--remove-replay-hooks)
     (mistty--cancel-queue mistty--queue)
     (mistty--release-all-changesets)
     (setq mistty-fullscreen t)
@@ -3482,12 +3469,10 @@ Width and height are limited to `mistty-min-terminal-width' and
 (defun mistty--leave-fullscreen (work-buffer)
   "Make WORK-BUFFER leave fullscreen mode."
   (mistty--with-live-buffer work-buffer
-    (let ((inhibit-read-only t)
-          (inhibit-modification-hooks t))
-      (remove-text-properties mistty-sync-marker (point-max) '(read-only nil)))
-    (when mistty-proc
-      (mistty--add-replay-hooks))
     (setq mistty-fullscreen nil)
+    (mistty--cancel-queue mistty--queue)
+    (mistty--release-all-changesets)
+    (mistty--maybe-stop-keeping-markers)
     (mistty--update-secondary-mode)
     (run-hooks 'mistty-left-fullscreen-hook)
     (mistty-log "Left fullscreen mode")))

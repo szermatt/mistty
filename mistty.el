@@ -778,6 +778,7 @@ This map is active whenever the current buffer is in MisTTY mode."
   (add-hook 'window-buffer-change-functions #'mistty--check-window-focus nil t)
 
   (setq mistty--cursor (copy-marker (point-min)))
+  (set-marker-insertion-type mistty--cursor t)
   (setq mistty-sync-marker (point-max-marker))
   (mistty--init-scrolline mistty-sync-marker 0)
   (setq mistty--sync-ov (make-overlay mistty-sync-marker (point-max) nil nil 'rear-advance))
@@ -2401,7 +2402,6 @@ This is meant to be added to `before-change-functions'."
         (calling-buffer (current-buffer))
         (can-click-to-move (mistty--can-click-to-move-p))
         (term mistty--term)
-        (inhibit-moves mistty--special-prompt)
         (beg (make-marker))
         (old-end (make-marker))
 
@@ -2502,10 +2502,6 @@ This is meant to be added to `before-change-functions'."
                          (marker-position target)
                          (marker-position lower-limit))
              (next-modification))
-
-            (inhibit-moves
-             (mistty-log "INHIBITED: to target: %s -> %s" (point) target)
-             (after-move-to-target))
 
             ((zerop (mistty--distance (point) target))
              (delete-lines))
@@ -2726,7 +2722,7 @@ This is meant to be added to `before-change-functions'."
            ;; couldn't be replayed.
            (mistty--needs-refresh)
 
-           (if (or inhibit-moves point-after-last-insert)
+           (if point-after-last-insert
                (setq mistty-goto-cursor-next-time t)
 
              ;; Move cursor back to point unless the next interact is a
@@ -2803,6 +2799,84 @@ This is meant to be added to `before-change-functions'."
       ;; Nothing to do; clean things up right away
       (mistty--interact-close interact)
       nil)))
+
+(defun mistty--limited-replay-interaction (cs)
+  "Build a `mistty--interact' to replay CS without moving the cursor.
+
+This change tries to replay CS just using insert and delete (backspace).
+This is best effort: it output what it thinks will produce the desired
+output without checking for its effect.
+
+If the modification or if it cannot be applied, the CS is released
+immediately and this function returns nil instead of a interaction."
+  (let* ((interact (mistty--make-interact 'replay))
+         (term mistty--term)
+         (modification (mistty--changeset-single-modification cs))
+         (beg (or (nth 0 modification) 1))
+         (content (or (nth 1 modification) ""))
+         (old-length (or (nth 2 modification) 0)))
+    (setf (mistty--interact-cleanup interact)
+          (lambda ()
+            (mistty--release-changeset cs)
+            (mistty--refresh-after-changeset)))
+    (setf (mistty--interact-cb interact)
+          (lambda (&optional _)
+            (let ((seq (append
+                        (when (> old-length 0)
+                          `((repeat ,old-length (del))))
+                        (when (length> content 0)
+                          (mistty--format-string-for-insert
+                           content
+                           (mistty--changeset-command cs))))))
+              (mistty-log "LIMITED REPLAY SEQ: %S" seq)
+              (unless seq
+                (mistty--interact-done))
+              (setq mistty-goto-cursor-next-time t)
+              (mistty--interact-send
+               interact
+               (mistty--translate-replay-seq term seq))
+              (mistty--interact-wait-for-output-then
+               #'mistty--interact-done))))
+
+    (cl-block nil
+      (mistty-log "LIMITED-REPLAY beg=%s content=%s old-length=%s"
+                  beg (length content) old-length)
+
+      (when (and (length= content 0)
+                 (= old-length 0))
+        (mistty-log "Empty CS")
+        (mistty--interact-close interact)
+        (cl-return nil))
+
+      (unless (= (mistty-cursor)
+                 (+ beg (length content)))
+        (mistty-log "CS doesn't end at cursor (%s)" (mistty-cursor))
+        (mistty--interact-close interact)
+        (cl-return nil))
+
+      (when (/= old-length 0)
+        (let ((backstage (mistty--create-backstage term))
+              (backstage-beg (+ beg (- mistty-sync-marker) 1)))
+          (unwind-protect
+              (with-current-buffer backstage
+                ;; An old-length of -1 means 'to EOB', but in this
+                ;; context, the best we can do is 'to cursor'.
+                (when (< old-length 0)
+                  (setq old-length (- (mistty-cursor) backstage-beg))
+                  (mistty-log "Actual old-length=%s" old-length))
+
+                ;; Refuse deleting past newlines
+                (goto-char (mistty-cursor))
+                (when (search-backward "\n" backstage-beg 'noerror)
+                  (setq old-length (- (mistty-cursor) (1+ (point))))
+                  (mistty-log "Adjusted old-length=%s" old-length)))
+            (mistty--delete-backstage backstage)))
+
+        (unless (> old-length 0)
+          (mistty--interact-close interact)
+          (cl-return nil)))
+
+      interact)))
 
 (defun mistty--format-string-for-insert (str command)
   "Return a replay sequence for inserting STR for COMMAND.
@@ -3076,7 +3150,10 @@ Return non-nil if a change was picked up to be replayed."
                               (eq 'replay (mistty--interact-type last-interaction))
                               ;; append to existing interaction
                               (mistty--call-interact last-interaction 'replay cs))
-                   (mistty--enqueue mistty--queue (mistty--replay-interaction cs)))))
+                   (mistty--enqueue mistty--queue
+                                    (if mistty--special-prompt
+                                        (mistty--limited-replay-interaction cs)
+                                      (mistty--replay-interaction cs))))))
 
            ;; Abandon changeset
            (prog1 nil ; return nil
@@ -4359,9 +4436,6 @@ The result is a vector of bytes, ready to be sent to the terminal."
        ('down (mistty--term-translate-key term [down]))
        ('left (mistty--term-translate-key term [left]))
        ('right (mistty--term-translate-key term [right]))
-       ;; This isn't correct if the kitty keyboard protocol is
-       ;; enabled, but it's also the only thing that actually works.
-       ;; TODO: find a way to make this work properly
        ('del "\C-?")
        (`(repeat ,n ,seq)
         (let ((term-seq (mistty--translate-replay-seq term seq)))

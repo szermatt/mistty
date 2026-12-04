@@ -2362,6 +2362,16 @@ This is meant to be added to `before-change-functions'."
                      (mistty--prompt-click-events p)))
     (_ nil)))
 
+(defun mistty--enqueue-replay (cs)
+  "Add CS to an existing replay interaction or enqueue a new one."
+  (let ((last-interaction (mistty--queue-last-interact mistty--queue)))
+    (unless (and last-interaction
+                 (eq 'replay (mistty--interact-type last-interaction))
+                 ;; append to existing interaction
+                 (mistty--call-interact last-interaction 'replay cs))
+      (mistty--enqueue mistty--queue
+                       (mistty--replay-interaction cs)))))
+
 (defun mistty--replay-interaction (cs)
   "Build a `mistty--interact' of type \\='replay to replay CS.
 
@@ -3127,15 +3137,9 @@ Return non-nil if a change was picked up to be replayed."
          (if (mistty--should-replay cs)
              ;; Give changeset over to the interaction to replay.
              (prog1 t ; return non-nil
-               (let ((last-interaction (mistty--queue-last-interact mistty--queue)))
-                 (unless (and last-interaction
-                              (eq 'replay (mistty--interact-type last-interaction))
-                              ;; append to existing interaction
-                              (mistty--call-interact last-interaction 'replay cs))
-                   (mistty--enqueue mistty--queue
-                                    (if (or mistty--special-prompt mistty-fullscreen)
-                                        (mistty--limited-replay-interaction cs)
-                                      (mistty--replay-interaction cs))))))
+               (if (or mistty--special-prompt mistty-fullscreen)
+                   (mistty--enqueue mistty--queue (mistty--limited-replay-interaction cs))
+                 (mistty--enqueue-replay cs)))
 
            ;; Abandon changeset
            (prog1 nil ; return nil

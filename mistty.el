@@ -2709,10 +2709,6 @@ This is meant to be added to `before-change-functions'."
          (done-handling-modifications ()
            (set-buffer calling-buffer)
 
-           ;; Force refresh, even if nothing was sent, if only to revert what
-           ;; couldn't be replayed.
-           (mistty--needs-refresh)
-
            (if point-after-last-insert
                (setq mistty-goto-cursor-next-time t)
 
@@ -2775,10 +2771,8 @@ This is meant to be added to `before-change-functions'."
          (cleanup ()
            (mistty--delete-backstage backstage)
 
-           ;; Always release the changeset at the end and re-enable
-           ;; refresh.
            (mistty--release-changeset cs)
-           (mistty--refresh-after-changeset)))
+           (mistty--refresh-after-changeset 'force)))
 
       (setf (mistty--interact-cb interact) #'start)
       (setf (mistty--interact-call interact) #'handle-call-interact)
@@ -2809,7 +2803,7 @@ immediately and this function returns nil instead of a interaction."
     (setf (mistty--interact-cleanup interact)
           (lambda ()
             (mistty--release-changeset cs)
-            (mistty--refresh-after-changeset)))
+            (mistty--refresh-after-changeset 'force)))
     (setf (mistty--interact-cb interact)
           (lambda (&optional _)
             (let ((seq (append
@@ -2884,11 +2878,15 @@ characters, unless the command that created the changeset is in
       `((paste ,str))
     `(,(mistty--untabify str))))
 
-(defun mistty--refresh-after-changeset ()
-  "Refresh the work buffer again if there are not more changesets."
-  (unless mistty--changesets
+(defun mistty--refresh-after-changeset (&optional force)
+  "Refresh the work buffer again if there are not more changesets.
+
+If FORCE is non-nil, force a refresh"
+  (if mistty--changesets
+      (when force
+        (mistty--needs-refresh))
     (setq mistty--inhibit-refresh nil)
-    (mistty--refresh)))
+    (mistty--refresh force)))
 
 (defun mistty--move-horizontally-seq (direction)
   "Return a replay sequence to move horizontally.
@@ -3134,63 +3132,46 @@ Return non-nil if a change was picked up to be replayed."
                      (mistty--changeset-id cs)
                      (mistty--changeset-beg cs)
                      (mistty--changeset-end cs))
-         (if (mistty--should-replay cs)
-             ;; Give changeset over to the interaction to replay.
-             (prog1 t ; return non-nil
-               (if (or mistty--special-prompt mistty-fullscreen)
-                   (mistty--enqueue mistty--queue (mistty--limited-replay-interaction cs))
-                 (mistty--enqueue-replay cs)))
+         (cl-block nil
+           ;; In fullscreen mode or on a special prompt, replay is
+           ;; possible, though limited. limited-replay-interaction
+           ;; takes ownership of CS and will release it, even if it
+           ;; abandons it.
+           (when (or mistty-fullscreen mistty--special-prompt)
+             (mistty--enqueue
+              mistty--queue (mistty--limited-replay-interaction cs))
+             (cl-return))
 
-           ;; Abandon changeset
-           (prog1 nil ; return nil
-             (mistty--release-changeset cs)
-             (mistty--refresh-after-changeset))))))))
+           ;; We can replay changes normally while on a prompt.
+           ;; enqueue-replay takes ownership of CS.
+           (when (mistty--active-prompt)
+             (mistty--enqueue-replay cs)
+             (cl-return))
 
-(defun mistty--should-replay (cs)
-  "Decide whether CS should be replayed.
+           ;; Create a prompt, if possible, then replay.
+           (when-let* ((prompt (mistty--changeset-possible-prompt cs)))
+             (when (mistty--changeset-restrict cs (mistty--bol (mistty-cursor)))
+               (mistty--realize-possible-prompt prompt)
+               (mistty--enqueue-replay cs)
+               (cl-return)))
 
-Might modify CS before allowing replay."
-  (let (replay)
-    (cond
-     ;; nothing to do
-     ((not (mistty--changeset-p cs)))
+           ;; Just keep the change as part of scrollback, if they're
+           ;; not too close to the bottom.
+           (when (and (not mistty-fullscreen)
+                      (< (mistty--changeset-end cs)
+                         ;; modifiable limit
+                         (mistty--bol (point-max) -5))
+                      (not mistty--need-refresh))
+            (when-let* ((pos (mistty--bol (mistty--changeset-end cs) 3))
+                        (scrolline (mistty--scrolline-at pos)))
+              (mistty--set-sync-mark pos scrolline)
+              (mistty--release-changeset cs)
+              (mistty--refresh-after-changeset)
+              (cl-return)))
 
-     ;; modifications are part of the current prompt; replay them
-     ((mistty--active-prompt)
-      (setq replay t))
-
-     ;; modifications are part of a possible prompt; realize it, keep
-     ;; the modifications before the new prompt and replay the
-     ;; modifications after the new prompt.
-     ((and (mistty--changeset-possible-prompt cs)
-           (mistty--changeset-restrict cs (mistty--bol (mistty-cursor))))
-      (mistty--realize-possible-prompt (mistty--changeset-possible-prompt cs))
-      (setq replay t))
-
-     ;; leave all modifications if there's enough of an unmodified
-     ;; section at the end. moving the sync mark is only possible
-     ;; as long as the term and work buffers haven't diverged.
-     ((and (not mistty-fullscreen)
-           (< (mistty--changeset-end cs)
-              ;; modifiable limit
-              (mistty--bol (point-max) -5))
-           (not mistty--need-refresh))
-      (let* ((pos (mistty--bol (mistty--changeset-end cs) 3))
-             (scrolline (mistty--scrolline-at pos)))
-        (mistty--set-sync-mark pos scrolline)))
-
-     ((and mistty-fullscreen
-           (equal (mistty-cursor)
-                  (mistty--changeset-end cs)))
-      (setq replay t))
-
-     (t ;; revert everything
-
-      ;; The following forces a call to refresh, in time, even if
-      ;; the process sent nothing new.
-      (mistty--needs-refresh)))
-
-    replay))
+           ;; Abandon the change and force a refresh to overwrite it.
+           (mistty--release-changeset cs)
+           (mistty--refresh-after-changeset 'force)))))))
 
 (defun mistty--cursor-to-point-interaction ()
   "Build a `mistty--interact' to move the cursor to the point."

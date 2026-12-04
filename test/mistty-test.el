@@ -7756,14 +7756,17 @@ preexec_functions+=(osc133_preexec)
     (turtles-interaction
       :mouse-ev 'down-mouse-5 (turtles-coords "line 01"))
 
-    ;; to make sure the mouse even has been processed, add a key press
+    ;; To make sure the mouse even has been processed, add a key press
     ;; and wait until it has been processed.
     (mistty--send-string mistty-proc "X")
-    (mistty-wait-for-output :str "Xline 01")
+    (mistty-wait-for-output :str "X" :cursor-at-end t)
 
-    (turtles-with-grab-buffer (:buf buf)
-      (goto-char (point-min))
-      (should (search-forward "line 01" nil t)))))
+    ;; If the wheel event had been sent, it would have hidden line 01 and
+    ;; the X would have appeared before line 02
+    (should (equal "Xline 01"
+                   (mistty-test-content
+                    :start (mistty--bol (mistty-cursor))
+                    :end (mistty--eol (mistty-cursor)))))))
 
 (mistty-deftest mistty-test-mouse-motion-keymap (:selected t :type alacritty)
   (let ((motion-binding

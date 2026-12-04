@@ -781,9 +781,7 @@ CURSOR-MARKER is updated to the cursor position."
               (mistty--copy-buffer-local-variables
                mistty-variables-to-copy source-buffer)
               (mistty--set-term-line-wrap-yank-handler sync-pos (point-max) column-count)
-              (mistty--mark-empty-line-at-eob sync-pos)
-              (when (mistty--term-eterm-fs term)
-                (put-text-property sync-pos (point-max) 'read-only t))))
+              (mistty--mark-empty-line-at-eob sync-pos)))
 
           (when (and (>= sync-pos home-marker)
                      (> home-marker 1000))

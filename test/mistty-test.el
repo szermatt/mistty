@@ -3207,9 +3207,9 @@
                            "$ echo second\n"
                            "second\n"
                            "$ echo first\n"
-                           "search: echo fi<>\n"
+                           "search: echo fi\n"
                            "► echo first")
-                   (mistty-test-content :show (point))))))
+                   (mistty-test-content)))))
 
 (mistty-deftest mistty-test-special-prompt-ignore-insert-before-cursor (:shell fish :type all)
   (let ((mistty-special-prompt-regexps '("^search: ")))
@@ -3230,17 +3230,18 @@
     (mistty-run-command
      (goto-char (pos-bol))
      (insert "more"))
+    (mistty-send-text "less")
     (mistty-wait-for-output :str "(no matches)")
-    (mistty-wait-for-output :str "search: echomore" :cursor-at-end t :start (point-min))
+    (mistty-wait-for-output :str "search: echoless" :cursor-at-end t :start (point-min))
 
     (should (equal (concat "$ echo first\n"
                            "first\n"
                            "$ echo second\n"
                            "second\n"
                            "$\n"
-                           "search: echomore<>\n"
+                           "search: echoless\n"
                            "(no matches)")
-                   (mistty-test-content :show (point))))))
+                   (mistty-test-content)))))
 
 (mistty-deftest mistty-test-special-prompt-delete (:shell fish :type all)
   (let ((mistty-special-prompt-regexps '("^search: ")))

@@ -415,7 +415,12 @@ You can turn this off completely by setting
   :group 'mistty)
 
 (defface mistty-cursor-face
-  '((t (:inherit default :foreground "#1b345a" :inverse-video t)))
+  '((((type graphic))
+     (:box
+      (:line-width (1 . 1) :color "#1b345a" :style flat-button)
+      :inherit (default)))
+    (t
+     (:inherit default :foreground "#1b345a" :inverse-video t)))
   "Face used to display the fake terminal cursor.
 
 This face is used by `mistty-cursor-mode' to show the position of

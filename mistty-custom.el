@@ -414,6 +414,14 @@ You can turn this off completely by setting
 `mistty-fringe-enabled'."
   :group 'mistty)
 
+(defface mistty-cursor-face
+  '((t (:inherit default :foreground "#1b345a" :inverse-video t)))
+  "Face used to display the fake terminal cursor.
+
+This face is used to show the position of the terminal cursor in
+the buffer."
+  :group 'mistty)
+
 (defcustom mistty-buffer-maximum-size 8192
   "The maximum size in lines for MisTTY buffers.
 

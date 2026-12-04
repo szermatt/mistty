@@ -506,6 +506,9 @@ When non-nil, tracking window size change is disabled.")
 
 This is updated after each refresh.")
 
+(defvar-local mistty--cursor-ov nil
+  "Overlay displaying a fake cursor at `mistty--cursor'.")
+
 (defvar-local mistty--report-focus nil
   "Report focus in/out events if non-nil.")
 
@@ -779,12 +782,14 @@ This map is active whenever the current buffer is in MisTTY mode."
 
   (setq mistty--cursor (copy-marker (point-min)))
   (set-marker-insertion-type mistty--cursor t)
+  (setq mistty--cursor-ov (make-overlay (point-min) (point-min) nil t t))
+  (mistty--update-cursor-overlay)
   (setq mistty-sync-marker (point-max-marker))
   (mistty--init-scrolline mistty-sync-marker 0)
   (setq mistty--sync-ov (make-overlay mistty-sync-marker (point-max) nil nil 'rear-advance))
   (overlay-put mistty--sync-ov 'wrap-prefix "")
   (overlay-put mistty--sync-ov 'line-number-disable t)
-  (setq mistty--ignored-overlays (list mistty--sync-ov))
+  (setq mistty--ignored-overlays (list mistty--sync-ov mistty--cursor-ov))
   (setq-local mistty--prompt-cell (mistty--make-prompt-cell))
   (setq-local beginning-of-defun-function #'mistty-beginning-of-defun)
   (setq-local end-of-defun-function #'mistty-end-of-defun)
@@ -1609,6 +1614,7 @@ Also updates prompt and point."
          (when (or (/= sync-pos mistty-sync-marker)
                    (/= sync-scrolline mistty--scrolline-home-num))
            (mistty--set-sync-mark sync-pos sync-scrolline))
+         (mistty--update-cursor-overlay)
          (unless mistty-fullscreen
            (mistty--post-process-prompts))))
 
@@ -1625,6 +1631,23 @@ Also updates prompt and point."
 
       (mistty--report-self-inserted-text)
       (mistty--handle-sync-events events))))
+
+(defun mistty--update-cursor-overlay ()
+  "Update `mistty--cursor-ov' to show the position of `mistty--cursor'."
+  (when-let* ((ov mistty--cursor-ov)
+              (pos mistty--cursor))
+    (if (save-excursion
+          (goto-char pos)
+          (eolp))
+        (progn
+          (move-overlay ov pos pos)
+          (overlay-put ov 'face nil)
+          (overlay-put ov 'after-string
+                       (propertize " " 'face 'mistty-cursor-face 'cursor t)))
+
+      (move-overlay ov pos (1+ pos))
+      (overlay-put ov 'face 'mistty-cursor-face)
+      (overlay-put ov 'after-string nil))))
 
 (defun mistty--post-process-prompts ()
   "Update prompt state after syncing."

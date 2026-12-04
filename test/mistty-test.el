@@ -9296,4 +9296,83 @@ preexec_functions+=(osc133_preexec)
                  (mistty-test-content
                   :show (list (point) (mistty-cursor))))))
 
+(ert-deftest mistty-test-fake-cursor-overlay ()
+  (ert-with-test-buffer ()
+    (mistty-mode)
+
+    (should (overlayp mistty--cursor-ov))
+    (should (memq mistty--cursor-ov mistty--ignored-overlays))))
+
+(ert-deftest mistty-test-fake-cursor-at-eob ()
+  (ert-with-test-buffer ()
+    (mistty-mode)
+
+    (should (= (overlay-start mistty--cursor-ov) (point-min)))
+    (should (= (overlay-end mistty--cursor-ov) (point-min)))
+    (should-not (overlay-get mistty--cursor-ov 'face))
+    (let ((after (overlay-get mistty--cursor-ov 'after-string)))
+      (should (equal " " after))
+      (should (eq 'mistty-cursor-face (get-text-property 0 'face after))))))
+
+(ert-deftest mistty-test-fake-cursor-insert-before ()
+  (ert-with-test-buffer ()
+    (mistty-mode)
+
+    (goto-char mistty--cursor)
+    (insert "hello")
+    (should (= (marker-position mistty--cursor) (point-max)))
+    (should (= (overlay-start mistty--cursor-ov) (point-max)))
+    (should (= (overlay-end mistty--cursor-ov) (point-max)))))
+
+(ert-deftest mistty-test-fake-cursor-at-character ()
+  (ert-with-test-buffer ()
+    (mistty-mode)
+    (insert "hello")
+
+    ;; Moving cursor onto a character highlights that 1 character.
+    (move-marker mistty--cursor 2)
+    (mistty--update-cursor-overlay)
+    (should (= (overlay-start mistty--cursor-ov) 2))
+    (should (= (overlay-end mistty--cursor-ov) 3))
+    (should (eq 'mistty-cursor-face (overlay-get mistty--cursor-ov 'face)))))
+
+(mistty-deftest mistty-test-fake-cursor-display (:turtles t :selected t :type all)
+  (mistty-send-text "echo hello")
+  (should (equal "$ echo hello<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  (goto-char (point-min)) ;; move point away so cursor is visible
+  
+  (turtles-with-grab-buffer (:trim nil)
+    (goto-char (point-min))
+    (search-forward "$ echo hello")
+    (should (equal (char-after) ?\s))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values "#1b345a")))
+    (should (equal (color-values (foreground-color-at-point))
+                   (color-values (face-background 'default)))))
+
+  (goto-char (mistty-cursor))
+  (mistty-send-key 5 (kbd "<left>"))
+  (mistty-wait-for-output
+   :test (lambda ()
+           (equal "$ echo <><1>hello"
+                  (mistty-test-content :show (list (point) (mistty-cursor))))))
+
+  (goto-char (point-min)) ;; move point away
+  
+  (turtles-with-grab-buffer ()
+    (goto-char (point-min))
+    (search-forward "$ echo ")
+    (should (equal (char-after) ?h))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values "#1b345a")))
+    (should (equal (color-values (foreground-color-at-point))
+                   (color-values (face-background 'default))))
+
+    (forward-char 1)
+    (should (equal (char-after) ?e))
+    (should (equal (color-values (background-color-at-point))
+                   (color-values (face-background 'default))))))
+
 

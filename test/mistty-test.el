@@ -6616,6 +6616,162 @@ preexec_functions+=(osc133_preexec)
   (mistty-wait-for-output :str "finished")
   (should (eq 'dead (mistty-secondary-mode))))
 
+(mistty-deftest mistty-test-user-map (:selected t :type all)
+  (let ((mistty-prompt-map (make-sparse-keymap "prompt"))
+        (mistty-special-prompt-map (make-sparse-keymap "special"))
+        (mistty-fullscreen-mode-map (make-sparse-keymap "fs"))
+        (user-prompt-map (make-sparse-keymap "user-prompt"))
+        (user-special-map (make-sparse-keymap "user-special"))
+        (user-full-map (make-sparse-keymap "user-full"))
+        (user-dead-map (make-sparse-keymap "user-dead"))
+        (events nil))
+    (define-key mistty-prompt-map "t"
+                (lambda () (interactive) (push 'prompt-t events)))
+    (define-key mistty-prompt-map "p"
+                (lambda () (interactive) (push 'prompt-p events)))
+    (define-key mistty-special-prompt-map "t"
+                (lambda () (interactive) (push 'special-t events)))
+    (define-key mistty-special-prompt-map "s"
+                (lambda () (interactive) (push 'special-s events)))
+    (define-key mistty-fullscreen-mode-map "t"
+                (lambda () (interactive) (push 'fs-t events)))
+    (define-key mistty-fullscreen-mode-map "f"
+                (lambda () (interactive) (push 'fs-f events)))
+    (define-key user-prompt-map "t"
+                (lambda () (interactive) (push 'user-prompt-t events)))
+    (define-key user-prompt-map "u"
+                (lambda () (interactive) (push 'user-prompt-u events)))
+    (define-key user-special-map "t"
+                (lambda () (interactive) (push 'user-special-t events)))
+    (define-key user-full-map "t"
+                (lambda () (interactive) (push 'user-full-t events)))
+    (define-key user-dead-map "t"
+                (lambda () (interactive) (push 'user-dead-t events)))
+
+    (mistty-add-user-map 'prompt user-prompt-map)
+    (mistty-add-user-map 'special-prompt user-special-map)
+    (mistty-add-user-map 'full user-full-map)
+    (mistty-add-user-map 'dead user-dead-map)
+
+    ;; prompt
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p u"))
+    (should (equal '(user-prompt-t prompt-p user-prompt-u) (nreverse events)))
+
+    ;; special-prompt
+    (mistty-send-key 1 (kbd "C-r"))
+    (mistty-wait-for-output :str "reverse-i-search")
+    (should (eq 'special-prompt (mistty-secondary-mode)))
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t s p"))
+    (should (equal '(user-special-t special-s prompt-p) (nreverse events)))
+    (should-not (lookup-key (overlay-get mistty--sync-ov 'keymap) "u"))
+
+    (mistty-send-key 1 (kbd "ESC"))
+    (mistty-wait-for-output :str "$ " :cursor-at-end t :start (point-min))
+    (should (eq 'prompt (mistty-secondary-mode)))
+
+    ;; fullscreen.
+    (mistty--send-string
+     mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049l'\n")
+    (mistty-wait-for-output :start (point-min) :regexp "^FS")
+    (should (eq 'full (mistty-secondary-mode)))
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t f p"))
+    (should (equal '(user-full-t fs-f prompt-p) (nreverse events)))
+    (should-not (lookup-key (overlay-get mistty--sync-ov 'keymap) "u"))
+
+    (mistty-send-command)
+    (mistty-wait-for-output :start mistty-sync-marker :regexp "^\\$ ")
+    (should (eq 'prompt (mistty-secondary-mode)))
+
+    ;; dead
+    (let ((process-dead nil))
+      (add-hook 'mistty-after-process-end-hook
+                (lambda (_)
+                  (setq process-dead t))
+                nil t)
+      (mistty-send-text "exit")
+      (mistty-send-command)
+      (mistty-wait-for-output :test (lambda () process-dead)))
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t"))
+    (should (equal '(user-dead-t) (nreverse events)))))
+
+(mistty-deftest mistty-test-add-remove-user-map-immediately (:selected t :type all)
+  (let ((mistty-prompt-map (make-sparse-keymap "prompt"))
+        (user-prompt-map (make-sparse-keymap "user-prompt"))
+        (events nil))
+    (define-key mistty-prompt-map "t"
+                (lambda () (interactive) (push 'prompt-t events)))
+    (define-key mistty-prompt-map "p"
+                (lambda () (interactive) (push 'prompt-p events)))
+    (define-key user-prompt-map "t"
+                (lambda () (interactive) (push 'user-prompt-t events)))
+    (define-key user-prompt-map "u"
+                (lambda () (interactive) (push 'user-prompt-u events)))
+    (mistty--update-secondary-mode-map) ;; install our copy
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p u"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+
+    (mistty-add-user-map 'prompt user-prompt-map)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p u"))
+    (should (equal '(user-prompt-t prompt-p user-prompt-u) (nreverse events)))
+
+    (mistty-remove-user-map user-prompt-map)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p u"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))))
+
+(mistty-deftest mistty-test-user-map-multiple-and-edge-cases (:selected t :type all)
+  (let ((map1 (make-sparse-keymap))
+        (map2 (make-sparse-keymap))
+        (map1-copy (make-sparse-keymap))
+        (cmd1 (lambda () (interactive)))
+        (cmd2 (lambda () (interactive))))
+    (define-key map1 "a" cmd1)
+    (define-key map1-copy "a" cmd1)
+    (define-key map2 "b" cmd2)
+
+    (should (eq 'prompt (mistty-secondary-mode)))
+
+    ;; Adding the same map twice does not duplicate it.
+    (mistty-add-user-map 'prompt map1)
+    (mistty-add-user-map 'prompt map1)
+    (should (equal (list map1) (alist-get 'prompt mistty--user-map-alist)))
+
+    ;; Multiple distinct maps can be active in the same mode.
+    (mistty-add-user-map 'prompt map2)
+    (should (eq cmd1 (lookup-key (overlay-get mistty--sync-ov 'keymap) "a")))
+    (should (eq cmd2 (lookup-key (overlay-get mistty--sync-ov 'keymap) "b")))
+
+    ;; Removing an equal (but not eq) map does nothing.
+    (mistty-remove-user-map map1-copy)
+    (should (eq cmd1 (lookup-key (overlay-get mistty--sync-ov 'keymap) "a")))
+
+    ;; Adding map1 to another mode too, then removing it removes it from all modes.
+    (mistty-add-user-map 'off map1)
+    (mistty-remove-user-map map1)
+    (should-not (eq cmd1 (lookup-key (overlay-get mistty--sync-ov 'keymap) "a")))
+    (should (eq cmd2 (lookup-key (overlay-get mistty--sync-ov 'keymap) "b")))
+    (mistty-report-long-running-command 'test t)
+    (should (eq 'off (mistty-secondary-mode)))
+    (should-not (eq cmd1 (lookup-key (overlay-get mistty--sync-ov 'keymap) "a")))
+    (mistty-report-long-running-command 'test nil)
+
+    ;; Error when called outside a mistty-mode buffer.
+    (with-temp-buffer
+      (should-error (mistty-add-user-map 'prompt map1))
+      (should-error (mistty-remove-user-map map1)))))
+
 (mistty-deftest mistty-test-mode-line-prompt (:selected t :type all :turtles t)
   ;; prompt
   (should (eq 'prompt (mistty--secondary-mode)))

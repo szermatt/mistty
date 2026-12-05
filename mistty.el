@@ -226,7 +226,11 @@ To add keys to send to the terminal, bind them to `mistty-send-key'.")
     map)
   "Map added to the terminal zone to report mouse motion events.")
 
-;; Variables:
+(defvar-local mistty--user-map-alist nil
+  "Map of secondary state to a list of maps to add to the overlay.
+
+Use `mistty-add-user-map' and `mistty-remove-user-map' to modify this
+list.")
 
 (defvar mistty-interactive-insert-hook
   (list #'mistty-simulate-self-insert-command)
@@ -4048,6 +4052,39 @@ The ID corresponds to an entry in `mistty--secondary-mode-alist'."
         (plist-get (alist-get id mistty--secondary-mode-alist) prop)
       id)))
 
+(defun mistty-add-user-map (secondary-mode map)
+  "In SECONDARY-MODE, add keymap MAP to the overlay.
+
+This call registers a map to be added to the overlay when in the given
+secondary mode, as returned by `mistty-secondary-mode'. These maps take
+precedence over `mistty-prompt-map', `mistty-special-prompt-map' or
+`mistty-fullscreen-mode-map'.
+
+This change only affects the current buffer.
+
+This is meant for packages that want to interact with MisTTY. Users
+should prefer to configure the corresponding map directly."
+  (mistty--check-major-mode)
+  (unless (memq map (alist-get secondary-mode mistty--user-map-alist))
+    (push map (alist-get secondary-mode mistty--user-map-alist))
+    (when (eq secondary-mode (mistty-secondary-mode))
+      (mistty--update-secondary-mode-map))))
+
+(defun mistty-remove-user-map (map)
+  "Remove MAP, a map registered by `mistty-add-user-map'.
+
+This change only affects the current buffer.
+
+This function does nothing unless MAP is `eq' to a previously added map."
+  (mistty--check-major-mode)
+  (let ((update (memq map
+                      (alist-get (mistty-secondary-mode)
+                                 mistty--user-map-alist))))
+    (dolist (cell mistty--user-map-alist)
+      (setcdr cell (delq map (cdr cell))))
+    (when update
+      (mistty--update-secondary-mode-map))))
+
 (defun mistty--update-secondary-mode ()
   "Update the secondary mode map and mode line.
 
@@ -4112,6 +4149,10 @@ mode map override."
        (push mistty-prompt-map maps)
        (push mistty-fullscreen-mode-map maps))
       (_ nil))
+
+    ;; user maps
+    (dolist (user-map (alist-get secondary-mode mistty--user-map-alist))
+      (push user-map maps))
 
     (overlay-put
      mistty--sync-ov

@@ -6575,6 +6575,47 @@ preexec_functions+=(osc133_preexec)
   (mistty-toggle-keymap 'toggle)
   (should (eq 'fullscreen-mode-map mistty--secondary-mode-map-override)))
 
+(mistty-deftest mistty-test-secondary-mode (:type all)
+  ;; prompt
+  (should (eq 'prompt (mistty-secondary-mode)))
+
+  ;; special-prompt
+  (mistty-send-key 1 (kbd "C-r"))
+  (mistty-wait-for-output :str "reverse-i-search")
+  (should (eq 'special-prompt (mistty-secondary-mode)))
+  (mistty-send-key 1 (kbd "ESC"))
+  (mistty-wait-for-output :str "$ " :cursor-at-end t :start (point-min))
+  (should (eq 'prompt (mistty-secondary-mode)))
+
+  ;; off (long-running command)
+  (mistty-report-long-running-command 'test t)
+  (should (eq 'off (mistty-secondary-mode)))
+  (mistty-report-long-running-command 'test nil)
+  (should (eq 'prompt (mistty-secondary-mode)))
+
+  ;; running
+  (mistty-send-text "read -p 'WAIT: '")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^WAIT: " :cursor-at-end t)
+  (should (eq 'running (mistty-secondary-mode)))
+  (mistty-send-and-wait-for-prompt)
+  (should (eq 'prompt (mistty-secondary-mode)))
+
+  ;; full (fullscreen)
+  (mistty--send-string
+   mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049l'\n")
+  (mistty-wait-for-output :start (point-min) :regexp "^FS")
+  (should (eq 'full (mistty-secondary-mode)))
+  (mistty-send-command)
+  (mistty-wait-for-output :start mistty-sync-marker :regexp "^\\$ ")
+  (should (eq 'prompt (mistty-secondary-mode)))
+
+  ;; dead
+  (mistty-send-text "exit")
+  (mistty-send-command)
+  (mistty-wait-for-output :str "finished")
+  (should (eq 'dead (mistty-secondary-mode))))
+
 (mistty-deftest mistty-test-mode-line-prompt (:selected t :type all :turtles t)
   ;; prompt
   (should (eq 'prompt (mistty--secondary-mode)))
@@ -6659,15 +6700,18 @@ preexec_functions+=(osc133_preexec)
 
 (mistty-deftest mistty-test-mode-line-capture-keyboard (:selected t :type all :turtles t)
   (mistty-test-rename-buffer "test-mode-line")
-
-  (turtles-with-minibuffer
-      (mistty-capture-keyboard)
-    (turtles-with-grab-buffer (:mode-line (selected-window))
-      (should (equal
-               (mistty-test-trim-mode-line
-                "-UUU:**- F1  test-mode-line   All  (misTTY [#]) --------------------------------")
-               (mistty-test-trim-mode-line))))
-    :keys "C-g"))
+  (let ((buf (current-buffer)))
+    (turtles-with-minibuffer
+        (mistty-capture-keyboard)
+      (with-current-buffer buf
+        (should (eq 'capture (mistty--secondary-mode)))
+        (should (eq 'prompt (mistty-secondary-mode))))
+      (turtles-with-grab-buffer (:mode-line (selected-window))
+        (should (equal
+                 (mistty-test-trim-mode-line
+                  "-UUU:**- F1  test-mode-line   All  (misTTY [#]) --------------------------------")
+                 (mistty-test-trim-mode-line))))
+      :keys "C-g")))
 
 (mistty-deftest mistty-test-mode-line-prompt-with-fs-map (:selected t :type all :turtles t)
   ;; prompt

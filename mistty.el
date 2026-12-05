@@ -4009,6 +4009,31 @@ If OPTION-OVERRIDE is non-nil, use that instead of the value of
                    (window-parent win))
               (ignore-errors (delete-window)))))))))
 
+(defun mistty-secondary-mode ()
+  "Identifies the mode the MisTTY buffer is in.
+
+These are the same modes as those displayed on the mode-line.
+
+Returns one of:
+ \\='dead if the process is dead
+ \\='prompt if there is an active prompt
+ \\='special-prompt if there is an active prompt, but the user
+   is currently using backward i-search or equivalent
+ \\='off if interaction with the terminal is temporarily disabled
+   to allow an Emacs command to finish. This is the same as
+   `mistty-long-running-command-p'.
+ \\='running if a command is running in the main terminal buffer
+ \\='full if a command is running fullscreen, that is,
+   in the alt terminal buffer"
+  (cond
+   ((or (not mistty-proc) (not (process-live-p mistty-proc))) 'dead)
+   (mistty-fullscreen 'full)
+   (mistty--inhibit 'off)
+   (mistty--special-prompt 'special-prompt)
+   ((mistty--active-prompt) 'prompt)
+   ((and mistty-proc (process-live-p mistty-proc)) 'running)
+   (t 'running)))
+
 (defun mistty--secondary-mode (&optional prop)
   "Return a property of the current secondary mode.
 
@@ -4016,15 +4041,9 @@ If PROP is nil, return the ID, otherwise return the property defined in
 `mistty--secondary-mode-alist' for the current secondary mode.
 
 The ID corresponds to an entry in `mistty--secondary-mode-alist'."
-  (let ((id (cond
-             (mistty--capture-keyboard-active 'capture)
-             ((or (not mistty-proc) (not (process-live-p mistty-proc))) 'dead)
-             (mistty-fullscreen 'full)
-             (mistty--inhibit 'off)
-             (mistty--special-prompt 'special-prompt)
-             ((mistty--active-prompt) 'prompt)
-             ((and mistty-proc (process-live-p mistty-proc)) 'running)
-             (t 'running))))
+  (let ((id (if mistty--capture-keyboard-active
+                'capture
+              (mistty-secondary-mode))))
     (if prop
         (plist-get (alist-get id mistty--secondary-mode-alist) prop)
       id)))
@@ -4053,7 +4072,7 @@ This merges the map configured in `mistty--secondary-mode-alist' with
 SECONDARY-MODE is the current secondary mode, or nil to query
 `mistty--secondary-mode'."
   (and mistty--mouse-reporting
-       (memq (or secondary-mode (mistty--secondary-mode))
+       (memq (or secondary-mode (mistty-secondary-mode))
              '(prompt special-prompt running full))))
 
 (defun mistty--update-secondary-mode-map ()
@@ -4061,7 +4080,7 @@ SECONDARY-MODE is the current secondary mode, or nil to query
 
 The keymap that is installed depends on the secondary mode and secondary
 mode map override."
-  (let* ((secondary-mode (mistty--secondary-mode))
+  (let* ((secondary-mode (mistty-secondary-mode))
          (map-id (mistty--secondary-mode-map))
          (report-mouse (mistty--mouse-reporting-active-p secondary-mode))
          ;; maps to install, in order of precedence

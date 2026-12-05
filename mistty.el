@@ -4039,35 +4039,52 @@ This merges the map configured in `mistty--secondary-mode-alist' with
   (when-let* ((map-id (mistty--secondary-mode :map)))
     (or mistty--secondary-mode-map-override map-id)))
 
+(defun mistty--mouse-reporting-active-p (&optional secondary-mode)
+  "Return non-nil if mouse events should currently be reported to the terminal.
+
+SECONDARY-MODE is the current secondary mode, or nil to query
+`mistty--secondary-mode'."
+  (and mistty--mouse-reporting
+       (memq (or secondary-mode (mistty--secondary-mode))
+             '(prompt special-prompt running full))))
+
 (defun mistty--update-secondary-mode-map ()
   "Install the appropriate keymap in the terminal area.
 
 The keymap that is installed depends on the secondary mode and secondary
 mode map override."
-  (let* ((map-id (mistty--secondary-mode-map))
-         (maps (pcase map-id
-                 ('prompt-map (list mistty-prompt-map))
-                 ('special-prompt-map
-                  (list
-                   mistty-special-prompt-map mistty-prompt-map))
-                 ('fullscreen-mode-map
-                  (list
-                   mistty-fullscreen-mode-map mistty-prompt-map))
-                 (_ nil))))
-    (mistty-log "Install overlay map %s [mode: %s, mouse: %s]"
+  (let* ((secondary-mode (mistty--secondary-mode))
+         (map-id (mistty--secondary-mode-map))
+         (report-mouse (mistty--mouse-reporting-active-p secondary-mode))
+         ;; maps to install, in order of precedence
+         maps)
+
+    (mistty-log "Install overlay map for %s [mode: %s, mouse: %s]"
                 map-id
-                (mistty--secondary-mode)
-                (when mistty--mouse-reporting
+                secondary-mode
+                (when report-mouse
                   mistty--mouse-reporting-requested))
 
     ;; report mouse clicks
-    (when mistty--mouse-reporting
+    (when report-mouse
       (push mistty--report-click-map maps)
       (when mistty-allow-mwheel-support
         (push mistty--report-mwheel-map maps))
       (when (eq 'motion mistty--mouse-reporting-requested)
         (push mistty--report-motion-map maps)))
-    (mistty--update-track-mouse)
+    (mistty--update-track-mouse secondary-mode)
+
+    ;; secondary mode maps
+    (pcase map-id
+      ('prompt-map
+       (push mistty-prompt-map maps))
+      ('special-prompt-map
+       (push mistty-prompt-map maps)
+       (push mistty-special-prompt-map maps))
+      ('fullscreen-mode-map
+       (push mistty-prompt-map maps)
+       (push mistty-fullscreen-mode-map maps))
+      (_ nil))
 
     (overlay-put
      mistty--sync-ov
@@ -4076,13 +4093,16 @@ mode map override."
          (make-composed-keymap maps)
        (car maps)))))
 
-(defun mistty--update-track-mouse ()
-  "Set or unset variable `track-mouse', as appropriate."
-  (if (and mistty--mouse-reporting
+(defun mistty--update-track-mouse (&optional secondary-mode)
+  "Set or unset variable `track-mouse', as appropriate.
+
+SECONDARY-MODE is the current secondary mode, or nil to query
+`mistty--secondary-mode'."
+  (if (and (mistty--mouse-reporting-active-p secondary-mode)
            (eq 'motion mistty--mouse-reporting-requested))
       ;; track-mouse must be set to get the motion events the map
       ;; above registers. Setting it to dragging tells Emacs not to
-      ;; change the pointer shape. Note that
+      ;; change the pointer shape.
       (when (eq nil track-mouse)
         (setq-local track-mouse 'dragging)
         (mistty-log "TRACKING MOUSE ON"))

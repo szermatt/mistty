@@ -7799,6 +7799,78 @@ preexec_functions+=(osc133_preexec)
     (should-not (funcall motion-binding))
     (should-not track-mouse)))
 
+(mistty-deftest mistty-test-mouse-reporting-secondary-modes
+    (:selected t :type alacritty)
+  (let ((check-mouse-active
+         (lambda (active)
+           (let ((map (overlay-get mistty--sync-ov 'keymap)))
+             (if active
+                 (progn
+                   (should (eq #'mistty-report-mouse-event
+                               (lookup-key map [down-mouse-1])))
+                   (should (eq #'mistty-report-mouse-event
+                               (lookup-key map [mouse-1])))
+                   (should (eq #'mistty-report-mwheel-event
+                               (lookup-key map [wheel-up])))
+                   (should (eq #'mistty-report-motion-event
+                               (lookup-key map [mouse-movement])))
+                   (should (eq 'dragging track-mouse)))
+               (should-not (when map (lookup-key map [down-mouse-1])))
+               (should-not (when map (lookup-key map [mouse-1])))
+               (should-not (when map (lookup-key map [wheel-up])))
+               (should-not (when map (lookup-key map [mouse-movement])))
+               (should-not track-mouse))))))
+
+    (mistty-send-text "printf '\\e[?1003h'")
+    (mistty-send-and-wait-for-prompt)
+
+    ;; prompt
+    (should (eq 'prompt (mistty--secondary-mode)))
+    (funcall check-mouse-active t)
+
+    ;; off
+    (mistty-report-long-running-command 'test t)
+    (should (eq 'off (mistty--secondary-mode)))
+    (funcall check-mouse-active nil)
+    (should (eq #'mistty-send-command
+                (lookup-key (overlay-get mistty--sync-ov 'keymap) (kbd "RET"))))
+    (mistty-report-long-running-command 'test nil)
+    (should (eq 'prompt (mistty--secondary-mode)))
+
+    ;; special-prompt
+    (mistty-send-key 1 (kbd "C-r"))
+    (mistty-wait-for-output :str "reverse-i-search" :start mistty-sync-marker)
+    (should (eq 'special-prompt (mistty--secondary-mode)))
+    (funcall check-mouse-active t)
+    (mistty-send-key 1 (kbd "ESC"))
+    (mistty-wait-for-output :str "$ " :cursor-at-end t :start mistty-sync-marker)
+    (should (eq 'prompt (mistty--secondary-mode)))
+
+    ;; running
+    (mistty--send-string mistty-proc "read -p 'WAIT'\n")
+    (mistty-wait-for-output :str "WAIT" :start mistty-sync-marker)
+    (should (eq 'running (mistty--secondary-mode)))
+    (funcall check-mouse-active t)
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :test (lambda () (eq 'prompt (mistty--secondary-mode))))
+    (should (eq 'prompt (mistty--secondary-mode)))
+
+    ;; full
+    (mistty--send-string mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049l'\n")
+    (mistty-wait-for-output :start (point-min) :regexp "^FS")
+    (should (eq 'full (mistty--secondary-mode)))
+    (funcall check-mouse-active t)
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :test (lambda () (eq 'prompt (mistty--secondary-mode))))
+    (should (eq 'prompt (mistty--secondary-mode)))
+
+    ;; dead
+    (mistty-send-text "exit")
+    (mistty-send-command)
+    (mistty-wait-for-output :test (lambda () (null mistty-proc)))
+    (should (eq 'dead (mistty--secondary-mode)))
+    (funcall check-mouse-active nil)))
+
 (mistty-deftest mistty-test-mouse-motion-events
     (:type alacritty :selected t :turtles t)
   (mistty-send-text "echo scrollback")
@@ -7913,6 +7985,20 @@ preexec_functions+=(osc133_preexec)
                      (apply orig-read-key args))))
           (ert-simulate-keys (vector `(drag-mouse-1 ,posn1 ,posn2))
             (mistty-report-mouse-event `(down-mouse-1 ,posn1)))))
+      (should (eq 'dragging track-mouse))
+
+      ;; If secondary-mode becomes 'off during a drag, track-mouse
+      ;; must be cleared once the drag finishes.
+      (let ((orig-read-key (symbol-function 'read-key)))
+        (cl-letf (((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (mistty-report-long-running-command 'test t)
+                     (apply orig-read-key args))))
+          (ert-simulate-keys (vector `(drag-mouse-1 ,posn1 ,posn2))
+            (mistty-report-mouse-event `(down-mouse-1 ,posn1)))))
+      (should (eq 'off (mistty--secondary-mode)))
+      (should-not track-mouse)
+      (mistty-report-long-running-command 'test nil)
       (should (eq 'dragging track-mouse)))))
 
 (mistty-deftest mistty-test-mouse-motion-track-mouse-cleanup

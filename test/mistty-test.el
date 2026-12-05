@@ -1675,6 +1675,30 @@
   (should (equal "$ echo foo\nfoo\n$ <>"
                  (mistty-test-content :show (point)))))
 
+(mistty-deftest mistty-test-send-string-direct (:type all)
+  (mistty-send-string "echo hello" 'direct)
+  (mistty-wait-for-output :str "echo hello" :cursor-at-end t)
+
+  ;; active changeset
+  (mistty-run-command
+   (insert " world")
+   (should (mistty--active-changeset))
+   (should (equal '(mistty-error-busy)
+                  (should-error (mistty-send-string "foo" 'direct)
+                                :type 'mistty-error-busy)))
+   ;; buffer should not have been changed
+   (should (equal "$ echo hello world<>"
+                  (mistty-test-content :show (point)))))
+  (mistty-wait-for-output :str "echo hello world" :cursor-at-end t)
+
+  ;; long-running command
+  (mistty-report-long-running-command 'test t)
+  (should (equal '(mistty-error-busy)
+                 (should-error (mistty-send-string "foo" 'direct)
+                               :type 'mistty-error-busy)))
+  (should (equal "$ echo hello world<>"
+                 (mistty-test-content :show (point)))))
+
 (mistty-deftest mistty-test-send-last-key (:selected t :type all)
   (local-set-key (kbd "C-c C-w") 'mistty-send-last-key)
   (mistty-send-text "echo abc def")

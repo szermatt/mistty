@@ -2013,12 +2013,20 @@ SCROLLINE is the scrolline at BEG."
      (cl-incf scrolline))
    beg end))
 
-(defun mistty-send-string (str)
-  "Send STR to the process."
+(define-error 'mistty-error-busy
+              "Sending process input disabled in this state.")
+
+(defun mistty-send-string (str &optional direct)
+  "Send STR to the process.
+
+With the argument DIRECT, fail with the error `mistty-error-busy' unless
+the string can safely be sent to the process."
   (mistty--require-proc)
   (cond
    ((mistty--should-fallback-to-emacs)
-    (insert str))
+    (if direct
+        (signal 'mistty-error-busy nil)
+      (insert str)))
    (mistty--queue
     (mistty--enqueue-str mistty--queue str))
    (t

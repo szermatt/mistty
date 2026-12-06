@@ -4630,16 +4630,28 @@
   (should (equal "hello, world"
                  (buffer-substring-no-properties (mark) (point)))))
 
-(mistty-deftest mistty-test-deactivate-mark-on-send ( :type all)
+(mistty-deftest mistty-test-deactivate-mark-on-send (:selected t :type all)
   (transient-mark-mode 1)
 
   (mistty-send-text "echo hello, world")
   (mistty-run-command
    (mistty-test-goto "hello")
-   (set-mark (point)))
-  (mistty-send-text "hello,")
-  (mistty-send-and-wait-for-prompt :send #'mistty-send-command)
-  (should-not mark-active))
+   (set-mark (point))
+   (mistty-test-goto "world"))
+  (should (region-active-p))
+  ;; Having an active region means that the prompt map is deactivated
+  ;; and RET goes through to mistty-mode-map, is handled as
+  ;; mistty-newline-or-send-command which deactivates the region and
+  ;; calls mistty-send-command.
+  (mistty-send-and-wait-for-prompt
+   :send (lambda ()
+           (execute-kbd-macro (kbd "RET"))))
+  (should-not (region-active-p))
+
+  (should (equal (concat "$ echo hello, world\n"
+                         "hello, world\n"
+                         "$ <>")
+                 (mistty-test-content :show (mistty-cursor)))))
 
 (mistty-deftest mistty-test-recovery (:term-size '(80 . 20) :type all)
   ;; Make sure that there's more text in the term buffer than the

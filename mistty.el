@@ -727,6 +727,8 @@ This map is active whenever the current buffer is in MisTTY mode."
   "C-c >" #'mistty-grow-vertically
   "C-e" #'mistty-end-of-line-or-goto-cursor
 
+  "RET" #'mistty-newline-or-send-command
+
   ;; mistty-send-last-key makes here some globally useful keys
   ;; available in mistty-mode buffers. More specific keys can be
   ;; input using C-q while mistty-prompt-map is active.
@@ -766,6 +768,8 @@ This map is active whenever the current buffer is in MisTTY mode."
   (setq-local mouse-fine-grained-tracking nil)
 
   (add-hook 'pre-redisplay-functions #'mistty--cursor-skip nil t)
+  (add-hook 'activate-mark-hook #'mistty--activate-mark nil t)
+  (add-hook 'deactivate-mark-hook #'mistty--deactivate-mark nil t)
   (add-hook 'completion-in-region-mode-hook #'mistty--detect-completion-in-region nil t)
   (add-function :after after-focus-change-function #'mistty--check-frame-focus)
   (add-hook 'window-selection-change-functions #'mistty--check-window-focus nil t)
@@ -2080,6 +2084,24 @@ the string can safely be sent to the process."
    (t
     (process-send-string mistty-proc str))))
 
+(defun mistty-newline-or-send-command ()
+  "Call `newline-and-indent' or `mistty-send-command'.
+
+This change handles the case where the enter key is pressed in the
+terminal zone when the region is active, deactivating the region. In
+this specific case, we want to call `mistty-send-command' to send the
+command instead of inserting a newline.
+
+In all other cases, this command delegate to `newline-and-indent'."
+  (interactive)
+  (if (and mistty-sync-marker
+             (> (point) mistty-sync-marker)
+             (equal '(region) mistty--inhibit))
+      (progn
+        (deactivate-mark)
+        (call-interactively #'mistty-send-command))
+    (call-interactively #'newline-and-indent)))
+
 (defun mistty-send-command ()
   "Send the current command to the shell.
 
@@ -3092,6 +3114,14 @@ whatever overlay currently exists."
   (mistty--inhibit-set
    'mistty-completion-in-region completion-in-region-mode))
 
+(defun mistty--activate-mark ()
+  "Inhibit replay and refresh while the mark is active."
+  (mistty--inhibit-set 'region t))
+
+(defun mistty--deactivate-mark ()
+  "Allow replay and refresh again when the mark is deactivated."
+  (mistty--inhibit-set 'region nil))
+
 (defun mistty--post-command-1 (buf point-moved)
   "Function called from `mistty--post-command'.
 
@@ -3105,6 +3135,11 @@ post-command hook."
   (mistty-with-errors-logged "post-command-1"
     (mistty--with-live-buffer buf
       (mistty--detect-foreign-overlays 'noschedule)
+      (unless (region-active-p)
+        ;; Sometimes the mark is deactivated without
+        ;; deactivate-mark-hook being called, such as at the end of
+        ;; CUA rectangle mode, so we check here, too.
+        (mistty--inhibit-set 'region nil 'noschedule))
       (unless (mistty--pickup-changes)
         (when (and point-moved
                    (>= (point) mistty-sync-marker)

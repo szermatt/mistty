@@ -36,7 +36,7 @@
     (mistty-test-goto "in")
     (execute-kbd-macro (kbd "C-<return> <down> <right> <right> b o o SPC"))
     (mistty-wait-for-output :test (lambda ()
-                                    (equal '(mistty-overlays) mistty--inhibit)))
+                                    (memq 'mistty-overlays mistty--inhibit)))
     (should (mistty-long-running-command-p))
 
     (should (equal (concat "$ for i in boo a b c\n"

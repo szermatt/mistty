@@ -7115,6 +7115,102 @@ preexec_functions+=(osc133_preexec)
                   :end (mistty-test-pos "\n~")
                   :show (list (point) (mistty-cursor))))))
 
+(mistty-deftest mistty-test-fullscreen-set-mark
+    (:selected t :type all :shell ((bash "function testcmd {\n"
+                                         "  printf '\\e[?1049h\\e[H' \n"
+                                         "  read -p 'FS: ' \n"
+                                         "}\n")))
+  (transient-mark-mode 1)
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+  (should (eq 'full (mistty-secondary-mode)))
+  (mistty-send-text "hello, world")
+  (should (equal "$ testcmd\nFS: hello, world<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor)))))
+
+  ;; Activating the mark enters long-running command mode and removes
+  ;; mistty-fullscreen-mode-map so Emacs keys work on the region.
+  (mistty-run-command
+   (set-mark (point)))
+  (should (region-active-p))
+  (should (mistty-long-running-command-p))
+  (should (eq 'off (mistty-secondary-mode)))
+
+  (execute-kbd-macro (kbd "M-b"))
+  (should (region-active-p))
+  (should (equal "world"
+                 (buffer-substring-no-properties (region-beginning) (region-end))))
+
+  (execute-kbd-macro (kbd "M-w"))
+  (should (equal "world" (current-kill 0)))
+  (should-not (region-active-p))
+  (should-not (mistty-long-running-command-p))
+  (should (eq 'full (mistty-secondary-mode)))
+
+  ;; Fullscreen keymap is restored once the mark is deactivated.
+  (execute-kbd-macro (kbd "!"))
+  (mistty-wait-for-output :str "hello, world!" :cursor-at-end t))
+
+(mistty-deftest mistty-test-fullscreen-deactivate-mark-on-send
+    (:selected t :type all :shell ((bash "function testcmd {\n"
+                                         "  printf '\\e[?1049h\\e[H' \n"
+                                         "  read -p 'FS: ' val\n"
+                                         "  printf '\\e[?1049lRESULT: %s\\n' \"$val\"\n"
+                                         "}\n")))
+  (transient-mark-mode 1)
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+  (mistty-send-text "hello, world")
+
+  (mistty-run-command
+   (set-mark (point)))
+  (execute-kbd-macro (kbd "M-b"))
+  (should (region-active-p))
+  (should (eq 'off (mistty-secondary-mode)))
+
+  (execute-kbd-macro (kbd "RET"))
+  (should-not (region-active-p))
+  (mistty-wait-for-output :str "RESULT: hello, world")
+  (should-not mistty-fullscreen))
+
+(mistty-deftest mistty-test-fullscreen-report-long-running-command
+    (:selected t :type all :shell ((bash "function testcmd {\n"
+                                         "  printf '\\e[?1049h\\e[H' \n"
+                                         "  read -p 'FS: ' \n"
+                                         "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+  (should-not (mistty-long-running-command-p))
+  (should (eq 'full (mistty-secondary-mode)))
+  (should (equal " [_] ⌨" mode-line-process))
+
+  (mistty-report-long-running-command 'test t)
+  (should (mistty-long-running-command-p))
+  (should (eq 'off (mistty-secondary-mode)))
+  (should (equal " …" mode-line-process))
+
+  ;; While inhibited, self-insert keys edit the buffer in Emacs
+  ;; instead of being sent directly by mistty-fullscreen-mode-map.
+  (execute-kbd-macro (kbd "h e l l o"))
+  (should (equal "$ testcmd\nFS: hello<>"
+                 (mistty-test-content :show (point))))
+
+  (mistty-report-long-running-command 'test nil)
+  (should-not (mistty-long-running-command-p))
+  (should (eq 'full (mistty-secondary-mode)))
+  (should (equal " [_] ⌨" mode-line-process))
+
+  ;; Changes made during the long-running command are replayed.
+  (mistty-wait-for-output :str "hello" :cursor-at-end t)
+  (should (equal "$ testcmd\nFS: hello<><1>"
+                 (mistty-test-content :show (list (point) (mistty-cursor))))))
+
 (mistty-deftest mistty-test-no-prompt-replay-insert (:type all :shell bash)
   (mistty-send-text "read -p 'prompt ' val; echo \"VAL=$val\"")
   (mistty-send-command)

@@ -78,6 +78,51 @@
     (should (equal "echo hallo<>"
                    (mistty-test-content :start start :show (point))))))
 
+(mistty-deftest mistty-compat-test-hippie-expand-fullscreen
+    (:selected t :type all :shell ((bash "function testcmd {\n"
+                                         "  printf '\\e[?1049h\\e[H' \n"
+                                         "  read -p 'FS: ' val\n"
+                                         "  printf '\\e[?1049lRESULT: %s\\n' \"$val\"\n"
+                                         "}\n")))
+  (mistty-send-text "echo hello, hullo, hallo, hi")
+  (mistty-send-and-wait-for-prompt)
+
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+
+  (let ((hippie-expand-try-functions-list '(try-expand-dabbrev)))
+    (mistty-send-text "h")
+    (should (equal "FS: h<><1>"
+                   (mistty-test-content
+                    :start mistty-sync-marker
+                    :show (list (point) (mistty-cursor)))))
+
+    (mistty-run-command
+     (let ((this-command 'hippie-expand)
+           (last-command nil))
+       (call-interactively 'hippie-expand)))
+    (mistty-wait-for-output :str "FS: hi" :cursor-at-end t)
+    (should (equal "FS: hi<><1>"
+                   (mistty-test-content
+                    :start mistty-sync-marker
+                    :show (list (point) (mistty-cursor)))))
+
+    (mistty-run-command
+     (let ((this-command 'hippie-expand)
+           (last-command 'hippie-expand))
+       (call-interactively 'hippie-expand)))
+    (mistty-wait-for-output :str "FS: hallo" :cursor-at-end t)
+    (should (equal "FS: hallo<><1>"
+                   (mistty-test-content
+                    :start mistty-sync-marker
+                    :show (list (point) (mistty-cursor))))))
+
+  (execute-kbd-macro (kbd "RET"))
+  (mistty-wait-for-output :str "RESULT: hallo")
+  (should-not mistty-fullscreen))
+
 (mistty-deftest mistty-compat-test-yas-expand
     (:selected t :type all :features yasnippet)
   (yas-define-snippets
@@ -165,6 +210,46 @@
                          "ok\n"
                          "$ <>")
                  (mistty-test-content :show (point)))))
+
+(mistty-deftest mistty-compat-test-yas-expand-fullscreen
+    (:selected t :type all :features yasnippet
+               :shell ((bash "function testcmd {\n"
+                             "  printf '\\e[?1049h\\e[H' \n"
+                             "  read -p 'FS: ' val\n"
+                             "  printf '\\e[?1049lRESULT: %s\\n' \"$val\"\n"
+                             "}\n")))
+  (yas-define-snippets
+   'mistty-mode
+   ;; (KEY TEMPLATE NAME ...)
+   '(("bif" "if ${1}; then ${0}; fi" "bif")))
+  (yas-minor-mode-on)
+  (keymap-local-set "C-c y" #'yas-expand)
+
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+  (should (eq 'full (mistty-secondary-mode)))
+
+  (mistty-send-text "bif")
+  (execute-kbd-macro (kbd "C-c y"))
+  (mistty-wait-for-output :test (lambda () mistty--inhibit))
+  (should (mistty-long-running-command-p))
+  (should (eq 'off (mistty-secondary-mode)))
+
+  (execute-kbd-macro (kbd "t r u e TAB e c h o SPC o k TAB"))
+  (mistty-wait-for-output :test (lambda () (not mistty--inhibit)))
+  (mistty-wait-for-output :str "if true; then echo ok; fi" :cursor-at-end t)
+  (should-not mistty--inhibit)
+  (should (eq 'full (mistty-secondary-mode)))
+  (should (equal "FS: if true; then echo ok; fi<><1>"
+                 (mistty-test-content
+                  :start mistty-sync-marker
+                  :show (list (point) (mistty-cursor)))))
+
+  (execute-kbd-macro (kbd "RET"))
+  (mistty-wait-for-output :str "RESULT: if true; then echo ok; fi")
+  (should-not mistty-fullscreen))
 
 (ert-deftest mistty-compat-test-wrap-capf/alacritty ()
   (let ((completion-at-point-functions (list #'mistty-compat-test-capf))
@@ -318,6 +403,36 @@ that starts with the text currently between START and END."
     (execute-kbd-macro (kbd "i C-c n a SPC b SPC c C-c n e c h o SPC $ i C-c d"))
     (mistty-wait-for-output :test (lambda () (not mistty--inhibit)))
     (mistty-wait-for-output :str "for i in a b c; do echo $i; done")))
+
+(mistty-deftest mistty-compat-test-tempel-detect-overlays-fullscreen
+    (:type all :selected t :features tempel
+           :shell ((bash "function testcmd {\n"
+                         "  printf '\\e[?1049h\\e[H' \n"
+                         "  read -p 'FS: ' val\n"
+                         "  printf '\\e[?1049lRESULT: %s\\n' \"$val\"\n"
+                         "}\n")))
+  (mistty-send-text "testcmd")
+  (mistty-send-command)
+  (mistty-wait-for-output :regexp "^FS: ")
+  (should mistty-fullscreen)
+  (should (eq 'full (mistty-secondary-mode)))
+
+  (let* ((mistty-test-tempel-templates '((test "for " p " in " p "; do " p "; done")))
+         (tempel-template-sources (list (lambda () mistty-test-tempel-templates))))
+    (keymap-local-set "C-c n" #'tempel-next)
+    (keymap-local-set "C-c d" #'tempel-done)
+    (mistty-run-command
+     (tempel-insert 'test))
+    (mistty-wait-for-output :test (lambda () mistty--inhibit))
+    (should (eq 'off (mistty-secondary-mode)))
+    (execute-kbd-macro (kbd "i C-c n a SPC b SPC c C-c n e c h o SPC $ i C-c d"))
+    (mistty-wait-for-output :test (lambda () (not mistty--inhibit)))
+    (mistty-wait-for-output :str "for i in a b c; do echo $i; done" :cursor-at-end t)
+    (should (eq 'full (mistty-secondary-mode))))
+
+  (execute-kbd-macro (kbd "RET"))
+  (mistty-wait-for-output :str "RESULT: for i in a b c; do echo $i; done")
+  (should-not mistty-fullscreen))
 
 (mistty-deftest mistty-compat-goto-address-mode/alacritty (:turtles t :shell none)
   (unwind-protect

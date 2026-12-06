@@ -4133,8 +4133,8 @@ Returns one of:
    in the alt terminal buffer"
   (cond
    ((or (not mistty-proc) (not (process-live-p mistty-proc))) 'dead)
-   (mistty-fullscreen 'full)
    (mistty--inhibit 'off)
+   (mistty-fullscreen 'full)
    (mistty--special-prompt 'special-prompt)
    ((mistty--active-prompt) 'prompt)
    ((and mistty-proc (process-live-p mistty-proc)) 'running)

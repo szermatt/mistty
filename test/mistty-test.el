@@ -1970,6 +1970,7 @@
   (mistty-run-command
    (mistty-test-goto "world")
    (insert "\n"))
+  (mistty-wait-for-output :str "\nworld")
 
   (should (equal
            (concat "$ echo \"hello,\n"

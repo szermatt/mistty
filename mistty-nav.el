@@ -156,34 +156,38 @@ Return nil if no cmdline could be extracted."
 
 This is meant to be bound to `imenu-create-index-function'."
   (let ((iter (mistty--make-navigator (point-max) 'backward))
-        (maybe-marker (lambda (pos)
-                        (if imenu-use-markers
-                            (copy-marker pos)
-                          pos)))
-        prompt output-alist input-alist)
-    (while (setq prompt (funcall iter))
-      (if (mistty--prompt-ranges-current-p prompt)
-          ;; Active prompt
-          (push (cons "CURRENT"
-                      (funcall maybe-marker
-                               (mistty--user-input-start prompt)))
-                input-alist)
+        input-alist output-alist)
+    (cl-labels
+        ((maybe-marker (pos)
+           (if imenu-use-markers
+               (copy-marker pos)
+             pos))
+         (add-input (name prompt)
+           (when-let* ((pos (mistty--user-input-start prompt)))
+             (push (cons name (maybe-marker pos)) input-alist)))
+         (add-output (name prompt)
+           (when-let* ((pos (mistty--prompt-ranges-output prompt)))
+             (push (cons name (maybe-marker pos)) output-alist))))
 
-        ;; Previous prompts
-        (when-let* ((cmdline (mistty--prompt-ranges-cmdline prompt 'merge-lines)))
-          (unless (mistty--prompt-ranges-empty-p prompt)
-            (push (cons cmdline
-                        (funcall maybe-marker
-                                 (mistty--prompt-ranges-output prompt)))
-                  output-alist))
-          (unless (mistty--prompt-ranges-noinput-p prompt)
-            (push (cons (concat cmdline)
-                        (funcall maybe-marker
-                                 (mistty--user-input-start prompt)))
-                  input-alist)))))
-    `(("Outputs" . ,(nreverse output-alist))
-      ("Commands" . ,(nreverse input-alist)))))
+      (while-let ((prompt (funcall iter)))
+        (if (mistty--prompt-ranges-current-p prompt)
+            ;; Active prompt
+            (add-input "CURRENT" prompt)
 
+          ;; Previous prompts
+          (when-let* ((cmdline (mistty--prompt-ranges-cmdline prompt 'merge-lines)))
+            (unless (mistty--prompt-ranges-empty-p prompt)
+              (add-output cmdline prompt))
+            (unless (mistty--prompt-ranges-noinput-p prompt)
+              (add-input cmdline prompt)))))
+
+      (let (result)
+        (when input-alist
+          (push `("Commands" . ,(nreverse input-alist)) result))
+        (when output-alist
+          (push `("Outputs" . ,(nreverse output-alist)) result))
+
+        result))))
 
 (defun mistty-beginning-of-defun (&optional n)
   "Go to the beginning of the N'th defun.

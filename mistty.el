@@ -548,7 +548,7 @@ be ignored if coming from window size.")
              :button menu)
      (off :tag off
           :help "Emacs command executing"
-          :map prompt-map
+          :map nil
           :button exit-command)
      (special-prompt :tag special-prompt
                      :help "Special prompt detected, capturing special-prompt"

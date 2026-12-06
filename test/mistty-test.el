@@ -6875,7 +6875,7 @@ preexec_functions+=(osc133_preexec)
   (turtles-with-grab-buffer (:mode-line (selected-window))
     (should (equal
              (mistty-test-trim-mode-line
-              "-UUU:**- F1  test-mode-line   All  (misTTY … ⌨) --------------------------------")
+              "-UUU:**- F1  test-mode-line   All  (misTTY …) ----------------------------------")
              (mistty-test-trim-mode-line))))
   (mistty-report-long-running-command 'test nil)
   (should (eq 'prompt (mistty--secondary-mode)))
@@ -8362,8 +8362,7 @@ preexec_functions+=(osc133_preexec)
     (mistty-report-long-running-command 'test t)
     (should (eq 'off (mistty--secondary-mode)))
     (funcall check-mouse-active nil)
-    (should (eq #'mistty-send-command
-                (lookup-key (overlay-get mistty--sync-ov 'keymap) (kbd "RET"))))
+    (should-not (overlay-get mistty--sync-ov 'keymap))
     (mistty-report-long-running-command 'test nil)
     (should (eq 'prompt (mistty--secondary-mode)))
 

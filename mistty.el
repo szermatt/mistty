@@ -378,17 +378,6 @@ It is used in the `post-command-hook'.
 
 This variable is available in the work buffer.")
 
-(defvar-local mistty--inhibit-refresh nil
-  "When non-nil, prevent `mistty--refresh' from copying data.
-
-When this variable is true, `mistty--refresh' does nothing
-unless it is forced; it just sets
-`mistty--need-refresh'. This is useful to temporarily
-prevent changes to the terminal to be reflected to the work
-buffer and shown to the user.
-
-This variable is available in the work buffer.")
-
 (defvar-local mistty--need-refresh nil
   "If non-nil, the work buffer is known to be out-of-date.
 
@@ -988,7 +977,6 @@ exits."
     (mistty--leave-fullscreen (current-buffer)))
   (mistty--cancel-queue mistty--queue)
   (mistty--release-all-changesets)
-  (setq mistty--inhibit-refresh nil)
   (setq mistty-bracketed-paste nil)
   (setq mistty--mouse-reporting nil)
   (setq mistty--mouse-reporting-requested nil)
@@ -1589,21 +1577,19 @@ is updated after each refresh"
 (defun mistty--refresh (&optional forced)
   "Copy the end of the term buffer to the work buffer.
 
-If FORCED is non-nil, force a refresh.
-
 Refreshing means copying the region
 [mistty-sync-marker,(point-max)] from the term buffer to the work
 buffer, overwriting whatever that region of the work buffer
 contains.
 
-If refreshing is disabled, with `mistty--inhibit-refresh', this
-function just sets `mistty--need-refresh' and returns.
+If refreshing is disabled, this function does nothing unless FORCED is
+non-nil.
 
 Also updates prompt and point."
   (mistty--check-major-mode)
   (when (or forced
             (and mistty--need-refresh
-                 (not mistty--inhibit-refresh)
+                 (null mistty--changesets)
                  (not mistty--inhibit)))
     (let* ((inhibit-modification-hooks t)
            (inhibit-read-only t)
@@ -2372,9 +2358,6 @@ This is meant to be added to `before-change-functions'."
                     real-this-command
                   this-command)
        :possible-prompt (mistty--detect-possible-prompt)))
-    ;; Temporarily stop refreshing the work buffer while collecting
-    ;; modifications.
-    (setq mistty--inhibit-refresh t)
     ;; Since the terminal zone is about to be modified, switch to the
     ;; more expensive version of refresh that conserves markers.
     (setq mistty--refresh-keep-markers t)
@@ -2821,7 +2804,8 @@ This is meant to be added to `before-change-functions'."
            (mistty--delete-backstage backstage)
 
            (mistty--release-changeset cs)
-           (mistty--refresh-after-changeset 'force)))
+           (mistty--needs-refresh)
+           (mistty--refresh)))
 
       (setf (mistty--interact-cb interact) #'start)
       (setf (mistty--interact-call interact) #'handle-call-interact)
@@ -2852,7 +2836,8 @@ immediately and this function returns nil instead of a interaction."
     (setf (mistty--interact-cleanup interact)
           (lambda ()
             (mistty--release-changeset cs)
-            (mistty--refresh-after-changeset 'force)))
+            (mistty--needs-refresh)
+            (mistty--refresh)))
     (setf (mistty--interact-cb interact)
           (lambda (&optional _)
             (let ((seq (append
@@ -2927,16 +2912,6 @@ characters, unless the command that created the changeset is in
                  mistty-bracketed-paste-default)))
       `((paste ,str))
     `(,(mistty--untabify str))))
-
-(defun mistty--refresh-after-changeset (&optional force)
-  "Refresh the work buffer again if there are not more changesets.
-
-If FORCE is non-nil, force a refresh"
-  (if mistty--changesets
-      (when force
-        (mistty--needs-refresh))
-    (setq mistty--inhibit-refresh nil)
-    (mistty--refresh force)))
 
 (defun mistty--move-horizontally-seq (direction)
   "Return a replay sequence to move horizontally.

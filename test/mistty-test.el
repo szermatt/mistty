@@ -1850,7 +1850,6 @@
     ;; triggered by the \n after foo. Make sure that inhibit-refresh
     ;; was reset correctly, which could happen if the generator's
     ;; unwind form wasn't executed.
-    (should (not mistty--inhibit-refresh))
     (should (null mistty--changesets))
     (should (not mistty--need-refresh))))
 

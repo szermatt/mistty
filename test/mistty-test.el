@@ -8358,8 +8358,7 @@ preexec_functions+=(osc133_preexec)
 
 (mistty-deftest mistty-test-mwheel-disabled
     (:type alacritty :selected t :turtles t :term-size '(60 . 15))
-  (let ((mistty-allow-mwheel-support nil)
-        (buf (current-buffer)))
+  (let ((mistty-allow-mwheel-support nil))
     (delete-other-windows)
     (mistty--send-string
      mistty-proc

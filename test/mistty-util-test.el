@@ -283,3 +283,108 @@
             "\n\n\n")
 
     (should (equal (point-min) (mistty--blank-end-start)))))
+
+(ert-deftest mistty-test-marker-pool-get-and-release ()
+  (ert-with-test-buffer ()
+    (insert "hello world")
+    (let ((m1 (mistty--get-marker-from-pool 1))
+          (m2 (mistty--get-marker-from-pool 7))
+          (m3 (mistty--get-marker-from-pool)))
+      (should (markerp m1))
+      (should (markerp m2))
+      (should (markerp m3))
+      (should-not (eq m1 m2))
+      (should-not (eq m1 m3))
+      (should-not (eq m2 m3))
+
+      (should (equal 1 (marker-position m1)))
+      (should (eq (current-buffer) (marker-buffer m1)))
+      (should-not (marker-insertion-type m1))
+
+      (should (equal 7 (marker-position m2)))
+      (should (eq (current-buffer) (marker-buffer m2)))
+      (should-not (marker-insertion-type m2))
+
+      (should-not (marker-position m3))
+      (should-not (marker-buffer m3))
+      (should-not (marker-insertion-type m3))
+
+      (mistty--release-markers-from-pool)
+
+      (should-not (marker-position m1))
+      (should-not (marker-buffer m1))
+      (should-not (marker-position m2))
+      (should-not (marker-buffer m2))
+      (should-not (marker-position m3))
+      (should-not (marker-buffer m3)))))
+
+(ert-deftest mistty-test-marker-pool-reuse ()
+  (ert-with-test-buffer ()
+    (insert "hello world")
+    (let ((m1 (mistty--get-marker-from-pool 2))
+          (m2 (mistty--get-marker-from-pool 8)))
+      (set-marker-insertion-type m1 t)
+      (set-marker-insertion-type m2 t)
+      (mistty--release-markers-from-pool)
+
+      (let ((r1 (mistty--get-marker-from-pool 3))
+            (r2 (mistty--get-marker-from-pool))
+            (r3 (mistty--get-marker-from-pool 5)))
+        ;; First two markers are reused from the pool; third is newly allocated.
+        (should (memq r1 (list m1 m2)))
+        (should (memq r2 (list m1 m2)))
+        (should-not (eq r1 r2))
+        (should-not (memq r3 (list m1 m2)))
+
+        ;; Reused markers have their insertion type reset to nil.
+        (should-not (marker-insertion-type r1))
+        (should-not (marker-insertion-type r2))
+        (should-not (marker-insertion-type r3))
+
+        ;; Positions are set according to the pos argument.
+        (should (equal 3 (marker-position r1)))
+        (should (eq (current-buffer) (marker-buffer r1)))
+        (should-not (marker-position r2))
+        (should-not (marker-buffer r2))
+        (should (equal 5 (marker-position r3)))
+        (should (eq (current-buffer) (marker-buffer r3)))
+
+        (mistty--release-markers-from-pool)
+        (should-not (marker-position r1))
+        (should-not (marker-position r2))
+        (should-not (marker-position r3))))))
+
+(ert-deftest mistty-test-marker-pool-release-empty ()
+  (ert-with-test-buffer ()
+    ;; Releasing before any marker is allocated is a no-op.
+    (should-not mistty--marker-pool)
+    (mistty--release-markers-from-pool)
+    (should-not mistty--marker-pool)
+
+    ;; Releasing twice in a row is also safe.
+    (let ((m (mistty--get-marker-from-pool (point-min))))
+      (mistty--release-markers-from-pool)
+      (mistty--release-markers-from-pool)
+      (should-not (marker-position m))
+      (should (eq m (mistty--get-marker-from-pool (point-min)))))))
+
+(ert-deftest mistty-test-marker-pool-buffer-local ()
+  (ert-with-test-buffer (:name "buf-a")
+    (insert "buffer a")
+    (let ((buf-a (current-buffer))
+          (m-a (mistty--get-marker-from-pool 3)))
+      (ert-with-test-buffer (:name "buf-b")
+        (insert "buffer b")
+        (let ((m-b (mistty--get-marker-from-pool 5)))
+          (should-not (eq m-a m-b))
+          (should (eq buf-a (marker-buffer m-a)))
+          (should (eq (current-buffer) (marker-buffer m-b)))
+
+          ;; Releasing in buf-b does not affect buf-a's marker.
+          (mistty--release-markers-from-pool)
+          (should-not (marker-position m-b))
+          (should (equal 3 (marker-position m-a)))
+          (should (eq buf-a (marker-buffer m-a)))))
+
+      (mistty--release-markers-from-pool)
+      (should-not (marker-position m-a)))))

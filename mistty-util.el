@@ -305,6 +305,45 @@ Return nil if there are no entry."
       nil
     str))
 
+(cl-defstruct (mistty--marker-pool
+               (:constructor mistty--make-marker-pool)
+               (:conc-name mistty--marker-pool-)
+               (:copier nil))
+  ;; List of available markers
+  available
+
+  ;; List of markers in use
+  used)
+
+(defvar-local mistty--marker-pool nil
+  "Pool of markers, a `mistty-marker-pool` struct.")
+
+(defun mistty--get-marker-from-pool (&optional pos)
+  "Return a marker on POS from the local pool.
+
+Markers are released all at once using
+`mistty--release-markers-from-pool'"
+  (let* ((pool (or mistty--marker-pool
+                   (setf mistty--marker-pool (mistty--make-marker-pool))))
+         (marker (pop (mistty--marker-pool-available pool))))
+    (if marker
+        (set-marker-insertion-type marker nil)
+      (setq marker (make-marker)))
+    (push marker (mistty--marker-pool-used pool))
+    (when pos
+      (move-marker marker pos))
+
+    marker))
+
+(defun mistty--release-markers-from-pool ()
+  "Release all markers from the local pool."
+  (when-let* ((pool mistty--marker-pool))
+    (while-let ((marker (pop (mistty--marker-pool-used pool))))
+      ;; Let Emacs know there's no point to keep this marker
+      ;; up-to-date.
+      (move-marker marker nil)
+      (push marker (mistty--marker-pool-available pool)))))
+
 (provide 'mistty-util)
 
 ;;; mistty-util.el ends here

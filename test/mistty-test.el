@@ -9573,3 +9573,152 @@ preexec_functions+=(osc133_preexec)
                    (color-values "#1b345a")))
     (should (equal (color-values (foreground-color-at-point))
                    (color-values (face-background 'default))))))
+
+(mistty-deftest mistty-test-backstage-get-and-release (:type all)
+  (mistty-send-text "echo hello")
+  (let* ((term mistty--term)
+         (scrolline mistty--scrolline-home-num)
+         (backstage (mistty--get-backstage term scrolline)))
+    (should (buffer-live-p backstage))
+    (should (string-prefix-p " *mistty-backstage" (buffer-name backstage)))
+    (should (eq backstage mistty--backstage-buffer))
+    
+    (let (pooled-marker)
+      (with-current-buffer backstage
+        (should (eq term mistty--term))
+        (should (equal scrolline mistty--scrolline-home-num))
+        (should (equal (point-min) (marker-position mistty--scrolline-home-mark)))
+        (should (markerp mistty--cursor))
+        (should (eq backstage (marker-buffer mistty--cursor)))
+        (should (equal "$ echo hello<><1>"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))
+        (setq pooled-marker (mistty--get-marker-from-pool (mistty-test-pos "hello")))
+        (should (equal (mistty-test-pos "hello") (marker-position pooled-marker))))
+
+      (mistty--release-backstage backstage)
+
+      ;; Buffer stays alive for reuse, but is cleared and markers released.
+      (should (buffer-live-p backstage))
+      (should-not (marker-position pooled-marker))
+      (should-not (marker-buffer pooled-marker))
+      (with-current-buffer backstage
+        (should (equal "" (buffer-string)))))))
+
+(mistty-deftest mistty-test-backstage-reuse (:type all)
+  (mistty-send-text "echo first")
+  (let* ((backstage1 (mistty--get-backstage mistty--term mistty--scrolline-home-num)))
+    (mistty--release-backstage backstage1)
+
+    ;; New content, new scrolline
+    (should (equal "first" (mistty-send-and-capture-command-output)))
+    (mistty-send-text "echo second")
+
+    (let* ((scrolline2 mistty--scrolline-home-num)
+           (backstage2 (mistty--get-backstage mistty--term scrolline2)))
+      (should (eq backstage1 backstage2))
+
+      (with-current-buffer backstage2
+        (should (equal scrolline2 mistty--scrolline-home-num))
+        (should (equal "$ echo second<><1>"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))))))
+
+(mistty-deftest mistty-test-backstage-reuse-without-release (:type all)
+  (mistty-send-text "echo first")
+  (let* ((backstage1 (mistty--get-backstage mistty--term mistty--scrolline-home-num))
+         backstage-marker)
+    (with-current-buffer backstage1
+      (setq backstage-marker (mistty--get-marker-from-pool (mistty-test-pos "first")))
+      (should (equal (mistty-test-pos "first") (marker-position backstage-marker))))
+
+    ;; New content, new scrolline
+    (should (equal "first" (mistty-send-and-capture-command-output)))
+    (mistty-send-text "echo second")
+
+    ;; Reuse without calling mistty--release-backstage release the
+    ;; marker allocated in the previous call and rewrite the buffer.
+    (let* ((scrolline2 mistty--scrolline-home-num)
+           (backstage2 (mistty--get-backstage mistty--term scrolline2)))
+      (should (eq backstage1 backstage2))
+      (should-not (marker-position backstage-marker))
+
+      (with-current-buffer backstage2
+        (should (equal scrolline2 mistty--scrolline-home-num))
+        (should (equal "$ echo second<><1>"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))))))
+
+(mistty-deftest mistty-test-backstage-recreate-after-kill (:type all)
+  (mistty-send-text "echo hello")
+  (let ((backstage1 (mistty--get-backstage mistty--term mistty--scrolline-home-num)))
+    (kill-buffer backstage1)
+    (should-not (buffer-live-p backstage1))
+
+    (let ((backstage2 (mistty--get-backstage mistty--term mistty--scrolline-home-num)))
+      (unwind-protect
+          (progn
+            (should (buffer-live-p backstage2))
+            (should-not (eq backstage1 backstage2))
+            (should (eq backstage2 mistty--backstage-buffer))
+            (with-current-buffer backstage2
+              (should (equal "$ echo hello<><1>"
+                             (mistty-test-content
+                              :show (list (point) (mistty-cursor)))))))
+        (mistty--release-backstage backstage2)))))
+
+(mistty-deftest mistty-test-backstage-delete-on-kill-buffer (:type all)
+  (let ((term mistty--term)
+        (scrolline mistty--scrolline-home-num)
+        backstage)
+    (ert-with-test-buffer ()
+      ;; backstage is tied to the buffer that was current when
+      ;; mistty--get-backstage was called.
+      (setq backstage (mistty--get-backstage term scrolline))
+      (should (buffer-live-p backstage)))
+    
+    ;; the temp buffer was killed so its backstage buffer should have
+    ;; been killed, too.
+    (should-not (buffer-live-p backstage))))
+
+(mistty-deftest mistty-test-backstage-update (:type all)
+  (mistty-send-text "echo line1")
+  (should (equal "line1" (mistty-send-and-capture-command-output)))
+  (mistty-send-text "echo hello")
+
+  (let ((backstage (mistty--get-backstage mistty--term mistty--scrolline-home-num)))
+    (let (hello-marker)
+      (with-current-buffer backstage
+        (should (equal "$ echo hello<><1>"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))
+        (setq hello-marker (mistty--get-marker-from-pool (mistty-test-pos "hello"))))
+
+      (mistty--send-string mistty-proc " world")
+      (mistty-wait-for-output :str "echo hello world" :cursor-at-end t)
+
+      (with-current-buffer backstage
+        (mistty--update-backstage)
+        (should (equal "$ echo hello world<><1>"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))
+        (should (equal (mistty-test-pos "hello") (marker-position hello-marker))))
+
+      (mistty-send-key 5 (kbd "<left>"))
+      (mistty-wait-for-output
+       :test (lambda ()
+               (equal "$ echo hello <>world"
+                      (mistty-test-content :start mistty-sync-marker
+                                           :show (mistty-cursor)))))
+
+      (with-current-buffer backstage
+        (mistty--update-backstage)
+        (should (equal "$ echo hello <><1>world"
+                       (mistty-test-content
+                        :show (list (point) (mistty-cursor)))))
+        (should (equal (mistty-test-pos "hello") (marker-position hello-marker))))
+
+      (mistty--release-backstage backstage)
+      (should-not (marker-position hello-marker))
+      (with-current-buffer backstage
+        (should (equal "" (buffer-string)))))))

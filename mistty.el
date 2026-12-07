@@ -2447,10 +2447,7 @@ This is meant to be added to `before-change-functions'."
         (calling-buffer (current-buffer))
         (can-click-to-move (mistty--can-click-to-move-p))
         (term mistty--term)
-        (beg (make-marker))
-        (old-end (make-marker))
-
-        trailing-ws-to-delete target
+        beg old-end trailing-ws-to-delete target
         backstage lower-limit upper-limit
         orig-beg content old-length waiting-for-last-change
         inserted-detector-regexp point-after-last-insert)
@@ -2469,17 +2466,20 @@ This is meant to be added to `before-change-functions'."
     ;; Init interact
     (cl-labels
         ((start (&optional _) ;; Interact entry point
-           (set-buffer calling-buffer)
-           (setq backstage (mistty--create-backstage term))
-           (let ((work-sync-marker (marker-position mistty-sync-marker)))
+           (let ((pos-shift (1+ (- (with-current-buffer calling-buffer
+                                     mistty-sync-marker)))))
+             (setq backstage (mistty--get-backstage term mistty--scrolline-home-num))
              (set-buffer backstage)
-             ;; Move modifications positions into the backstage buffer.
-             ;; Rely on markers to keep the positions valid through
-             ;; buffer modifications.
+
+             ;; Move modification positions into the backstage buffer.
+             ;; We rely on these markers to keep the positions valid
+             ;; through buffer modifications.
              (dolist (m modifications)
-               (setcar m (copy-marker (+ (car m) (- work-sync-marker) (point-min))))))
-           (setq lower-limit (point-min-marker))
-           (setq upper-limit (point-max-marker))
+               (setcar m (mistty--get-marker-from-pool (+ (car m) pos-shift))))
+             (setq beg (mistty--get-marker-from-pool))
+             (setq old-end (mistty--get-marker-from-pool))
+             (setq lower-limit (point-min-marker))
+             (setq upper-limit (point-max-marker)))
            (next-modification))
 
          (next-modification ()
@@ -2556,8 +2556,7 @@ This is meant to be added to `before-change-functions'."
             (t (move-vertically))))
 
          (click-to-move ()
-           (let ((click-seq (mistty--term-click-on
-                             term target mistty-sync-marker)))
+           (let ((click-seq (mistty--term-click-on term target (point-min))))
              (mistty-log "to target: %s -> %s with click"
                          (point) (marker-position target))
              (when click-seq
@@ -2823,7 +2822,7 @@ This is meant to be added to `before-change-functions'."
          ;; run at all, or have been run partially. Cleanup can be
          ;; done in all cases.
          (cleanup ()
-           (mistty--delete-backstage backstage)
+           (mistty--release-backstage backstage)
 
            (mistty--release-changeset cs)
            (mistty--needs-refresh)
@@ -2896,7 +2895,7 @@ immediately and this function returns nil instead of a interaction."
         (cl-return nil))
 
       (when (/= old-length 0)
-        (let ((backstage (mistty--create-backstage term))
+        (let ((backstage (mistty--get-backstage term mistty--scrolline-home-num))
               (backstage-beg (+ beg (- mistty-sync-marker) 1)))
           (unwind-protect
               (with-current-buffer backstage
@@ -2912,7 +2911,7 @@ immediately and this function returns nil instead of a interaction."
                   (when (< backstage-beg bol)
                     (setq old-length (- (mistty-cursor) bol))
                     (mistty-log "Adjusted old-length=%s" old-length))))
-            (mistty--delete-backstage backstage)))
+            (mistty--release-backstage backstage)))
 
         (unless (> old-length 0)
           (mistty--interact-close interact)
@@ -3733,30 +3732,53 @@ can later be created with `mistty--realize-possible-prompt'."
               (user-input-start (+ start length)))
     (and (>= pos user-input-start) (<= pos (mistty--eol start)))))
 
-(defun mistty--create-backstage (term)
-  "Create a backstage buffer for TERM.
+(defvar-local mistty--backstage-buffer nil
+  "Temporary buffer used by interactions.
+This shouldn't be accessed directly. Instead, call
+`mistty--get-backstage' to get or create the backstage instance.")
+
+(defun mistty--get-backstage (term sync-scrolline)
+  "Get a backstage buffer syncing with TERM at SYNC-SCROLLINE.
 
 A backstage buffer is a partial copy of TERM's virtual terminal that's
 kept up-to-date in a way that allows markers can be used to keep
 positions stable while the buffer is being modified.
 
-The value of the buffer-local variables `mistty-log', and
-`mistty-bracketed-paste' are carried over to the backstage buffer."
-  (let ((backstage (generate-new-buffer " *mistty-backstage" t))
-        (sync-scrolline mistty--scrolline-home-num))
+The backstage buffer is meant to be used from interactions, so they can
+look at intermediate changes without these changes being displayed.
+There is only one backstage buffer per mistty-mode buffer, as the queue
+guarantees that only one interaction at a time is running.
+
+If you need markers for the backstage buffer, use
+`mistty--get-marker-from-pool' with the backstage buffer current.
+Markers gotten this way are released automatically when
+`mistty-release-backstage' is called, so you don't need to track these."
+  (let ((backstage mistty--backstage-buffer))
+    (if (buffer-live-p backstage)
+        ;; reuse
+        (mistty--release-backstage backstage)
+
+      ;; create new
+      (setq backstage (generate-new-buffer
+                       " *mistty-backstage" 'inhibit-buffer-hooks))
+      (with-current-buffer backstage
+        (setq-local mistty--cursor (make-marker)))
+      (add-hook 'kill-buffer-hook #'mistty--delete-backstage nil t)
+      (setq mistty--backstage-buffer backstage))
+
+    ;; prepare buffer for sync
     (with-current-buffer backstage
-      (setq-local mistty-sync-marker (point-min))
-      (mistty--init-scrolline (point-min) sync-scrolline)
+      (mistty--update-scrolline (point-min) sync-scrolline)
       (setq-local mistty--term term)
-      (setq-local mistty--cursor (make-marker))
       (mistty--update-backstage))
+
     backstage))
 
 (defun mistty--update-backstage ()
   "Update backstage to catch up to its process output.
 
 The current buffer must be a backstage buffer, created by
-`mistty--create-backstage'.
+`mistty--get-backstage'.
 
 The point is set to the equivalent of proc marker
 position (cursor) in the buffer."
@@ -3764,10 +3786,17 @@ position (cursor) in the buffer."
   (mistty--term-sync-backstage
    mistty--term mistty--scrolline-home-num mistty--cursor))
 
-(defun mistty--delete-backstage (backstage)
+(defun mistty--release-backstage (backstage)
   "Gets rid of a BACKSTAGE buffer."
-  (when (buffer-live-p backstage)
-    (kill-buffer backstage)))
+  (mistty--with-live-buffer backstage
+    (mistty--release-markers-from-pool)
+    (delete-region (point-min) (point-max))))
+
+(defun mistty--delete-backstage ()
+  "Delete the backstage buffer of the current buffer, if it has one."
+  (when (buffer-live-p mistty--backstage-buffer)
+    (kill-buffer mistty--backstage-buffer)
+    (setq mistty--backstage-buffer nil)))
 
 (defun mistty--cursor-skip (win)
   "Move WIN point to skip fake spaces and newlines.

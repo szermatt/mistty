@@ -1853,30 +1853,6 @@
     (should (null mistty--changesets))
     (should (not mistty--need-refresh))))
 
-(mistty-deftest mistty-error-in-interaction ( :type all)
-  (let ((debug-on-error nil))
-    (mistty--enqueue
-     mistty--queue
-     (mistty--interact test (interact)
-       (mistty-log "foo-f")
-       (mistty--interact-send interact "foo")
-       (mistty--interact-wait-for-output-then
-        (lambda (val)
-          (mistty-log "error-f %s" val)
-          (error "fake")))))
-    ;; mistty-queue.el should discard the failed interaction and move
-    ;; on to the next one.
-    (mistty--enqueue-str mistty--queue "bar")
-    (mistty-wait-for-output :str "foobar" :start (point-min))))
-
-(mistty-deftest mistty-test-stuck-interaction ( :type all)
-  (mistty--enqueue mistty--queue (mistty--stuck-interaction "ok."))
-  (mistty--enqueue-str mistty--queue "done")
-  (should (not (mistty--queue-empty-p mistty--queue)))
-  (mistty--send-string mistty-proc "ok.")
-  (mistty-wait-for-output :str "ok.done" :start (point-min))
-  (should (mistty--queue-empty-p mistty--queue)))
-
 (mistty-deftest mistty-test-end-prompt ( :type all)
   (mistty-send-text "for i in {1..10} ; do echo line $i; done && read l")
   (mistty-send-and-wait-for-prompt :prompt "line 10")

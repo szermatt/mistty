@@ -495,7 +495,7 @@ This function checks the type of INTERACT, checks that it is
   (if (and (eq type (mistty--interact-type interact))
            (mistty--interact-callable-p interact))
       (apply (mistty--interact-call interact) args)
-    (error "Interact %s is not callable as a %s"
+    (error "Interact %s is not of expected type %s"
            (mistty--interact-type interact) type)))
 
 (provide 'mistty-queue)

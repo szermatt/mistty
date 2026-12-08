@@ -1594,7 +1594,9 @@ Also updates prompt and point."
   (when (or forced
             (and mistty--need-refresh
                  (null mistty--changesets)
-                 (not mistty--inhibit)))
+                 (not mistty--inhibit)
+                 (not (memq (mistty--queue-interact-type mistty--queue)
+                            '(replay limited-replay cursor-to-point)))))
     (let* ((inhibit-modification-hooks t)
            (inhibit-read-only t)
            (old-point-max (point-max))
@@ -2848,7 +2850,7 @@ output without checking for its effect.
 
 If the modification or if it cannot be applied, the CS is released
 immediately and this function returns nil instead of a interaction."
-  (let* ((interact (mistty--make-interact 'replay))
+  (let* ((interact (mistty--make-interact 'limited-replay))
          (term mistty--term)
          (modification (mistty--changeset-single-modification cs))
          (beg (or (nth 0 modification) 1))

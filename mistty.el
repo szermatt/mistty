@@ -3211,93 +3211,126 @@ Return non-nil if a change was picked up to be replayed."
                mistty--queue (mistty--limited-replay-interaction cs)))))))))
 
 (defun mistty--cursor-to-point-interaction ()
-  "Build a `mistty--interact' to move the cursor to the point."
-  (let ((interact (mistty--make-interact 'cursor-to-point))
-        (term mistty--term))
+  "Build a `mistty--interact' to move the cursor to the point.
+
+Return an interact or nil, if there is noting to do."
+  (let ((can-move-vertically mistty--can-move-vertically)
+        (calling-buffer (current-buffer))
+        (can-click-to-move (mistty--can-click-to-move-p))
+        (term mistty--term)
+        interact target backstage)
     (cl-labels
-        ((can-move (from to)
-           (and (mistty-on-prompt-p to)
-                (not mistty--special-prompt)
-                (>= from (point-min))
-                (<= from (point-max))
-                (>= to (point-min))
-                (<= to (point-max))))
+        ((should-move-to-point ()
+           (cond
+            ((not (eq 'prompt (mistty--secondary-mode)))
+             (mistty-log "cursor-to-point: cannot move (wrong state)")
+             nil)
+            ((< (mistty-cursor) mistty-sync-marker)
+             (mistty-log "cursor-to-point: cannot move there (scrollback)")
+             nil)
+            ((zerop (mistty--distance (mistty-cursor) (point)))
+             (mistty-log "cursor-to-point: already there")
+             nil)
+            (t t)))
 
-         (reached-target-p (target)
-           ;; Ignoring skipped spaces is useful as, with
-           ;; multiline prompts, it's hard to figure out
-           ;; where the indentation should be without
-           ;; understanding the language.
-           (mistty--same-pos-ignoring-skipped
-            (mistty-cursor) target))
+         (start (&optional _) ;; Interact entry point
+           ;; check again, as buffer state or point might have changed
+           (unless (should-move-to-point)
+             (mistty--interact-done))
 
-         (wait-until-target-reached (target)
-           (mistty--interact-wait-for-output-then
-            (lambda ()
-              (mistty-log "moved cursor to %s (goal: %s, point: %s) "
-                          (mistty-cursor) target (point))
-              (mistty--interact-done))
-            :pred (lambda () (reached-target-p target))))
+           (setq target (+ (point) (- mistty-sync-marker) 1))
+           (setq backstage (mistty--get-backstage
+                            term mistty--scrolline-home-num))
+           (set-buffer backstage)
+           (setq target (mistty--get-marker-from-pool target))
 
-         ;; Interaction entry point
-         (start (&optional _)
-           (let ((from (mistty-cursor))
-                 (to (point)))
-             (unless (can-move from to)
-               (mistty-log "move-to-point: can't move there")
+           ;; don't even try to move through trailing ws at the
+           ;; end of the prompt, as they may not exist (Issue #34)
+           (when (save-excursion
+                   (goto-char target)
+                   (skip-chars-forward "[ \t\r\n]")
+                   (eobp))
+             (mistty-log "cursor-to-point: cannot move there (trailing ws)")
+             (mistty--interact-done))
+
+           ;; Note: point is at cursor in backstage. From now on we
+           ;; use (point) for the current position.
+           (mistty-log "cursor-to-point: %s -> %s"
+                       (point) (marker-position target))
+
+           (let ((initial-distance (mistty--distance (point) target)))
+             (when (zerop initial-distance)
+               (mistty-log "cursor-to-point: already there")
                (mistty--interact-done))
-             (when (zerop (mistty--distance from to))
-               (mistty-log "move-to-point: nothing to do")
-               (mistty--interact-done))
 
-             ;; click to move
-             (when (mistty--can-click-to-move-p)
-               (when-let* ((click-seq (mistty--term-click-on
-                                       term to mistty-sync-marker)))
-                 (mistty-log "cursor to point: %s -> %s click" from to)
+             (when can-click-to-move
+               (when-let* ((click-seq (mistty--term-click-on term target (point-min))))
+                 (mistty-log "cursor-to-point: %s -> %s with click"
+                             (point) (marker-position target))
                  (mistty--interact-send interact click-seq)
-                 (wait-until-target-reached to)))
+                 (mistty--interact-wait-for-output-then
+                  #'done-moving
+                  :pred (lambda ()
+                          (mistty--update-backstage)
+                          (< (abs (mistty--distance (point) target))
+                             (abs initial-distance)))
+                  :on-timeout #'done-moving))))
 
-             ;; move vertically
-             (let ((distance (mistty--vertical-distance from to)))
-               (let ((replay-seq (mistty--move-vertically-seq
-                                  distance mistty--can-move-vertically)))
-                 (when replay-seq
-                   (mistty-log "cursor to point: %s -> %s lines: %s (can-move-vertically=%s)"
-                               from to distance mistty--can-move-vertically)
-                   (mistty--interact-send
-                    interact (mistty--translate-replay-seq term replay-seq))
-                   (mistty--interact-wait-for-output-then
-                    #'move-horizontally
-                    :pred (let ((comparison
-                                 (cond (mistty--can-move-vertically '=)
-                                       ((< distance 0) '<=)
-                                       (t '>=))))
-                            (lambda ()
-                              (funcall comparison 0 (mistty--vertical-distance
-                                                     (mistty-cursor) to))))
-                    :on-timeout
-                    (lambda ()
-                      (mistty-log "cursor to point: vertical-move failed; giving up")
-                      (mistty--interact-done))))))
+           ;; move vertically
+           (let* ((distance (mistty--vertical-distance (mistty-cursor) target))
+                  (replay-seq (mistty--move-vertically-seq
+                               distance can-move-vertically)))
+             (when replay-seq
+               (mistty-log "cursor-to-point: (1/2) %s -> %s lines: %s (can-move-vertically=%s)"
+                           (point) (marker-position target) distance can-move-vertically)
+               (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
+               (mistty--interact-wait-for-output-then
+                #'move-horizontally
+                :pred
+                (let ((comparison (cond (can-move-vertically '=)
+                                        ((< distance 0) '<=)
+                                        (t '>=))))
+                  (lambda ()
+                    (mistty--update-backstage)
+                    (funcall comparison 0 (mistty--vertical-distance
+                                           (point) target))))
+                :on-timeout #'done-moving)))
 
-             (move-horizontally)))
+           (move-horizontally))
 
-         (move-horizontally (&optional _)
-           (let ((from (mistty-cursor))
-                 (to (point)))
-             (unless (can-move from to)
-               (mistty--interact-done))
-             (when-let* ((distance (mistty--distance from to))
-                         (replay-seq (mistty--move-horizontally-seq distance)))
-               (mistty-log "cursor to point: %s -> %s distance: %s" from to distance)
+         (move-horizontally ()
+           (let ((distance (mistty--distance (mistty-cursor) target)))
+             (mistty-log "cursor-to-point: (2/2) %s -> %s distance: %s"
+                         (mistty-cursor) (marker-position target) distance)
+             (when-let* ((replay-seq (mistty--move-horizontally-seq distance)))
                (mistty--interact-send
                 interact (mistty--translate-replay-seq term replay-seq))
-               (wait-until-target-reached to))
-             (mistty--interact-done))))
-      (setf (mistty--interact-cb interact) #'start))
+               (mistty--interact-wait-for-output-then
+                #'done-moving
+                :pred (lambda ()
+                        (mistty--update-backstage)
+                        (zerop (mistty--distance (point) target)))
+                :on-timeout #'done-moving))
 
-    interact))
+             (done-moving)))
+
+         (done-moving ()
+           (mistty--update-backstage)
+           (mistty-log "cursor-to-point: reached %s (goal was %s)" (point) (marker-position target))
+           (mistty--interact-done))
+
+         (cleanup ()
+           (with-current-buffer calling-buffer
+             (mistty--release-backstage backstage)
+             (mistty--needs-refresh)
+             (mistty--refresh))))
+
+      (when (should-move-to-point)
+        (setq interact (mistty--make-interact 'cursor-to-point))
+        (setf (mistty--interact-cb interact) #'start)
+        (setf (mistty--interact-cleanup interact) #'cleanup)
+
+        interact))))
 
 (defun mistty--same-pos-ignoring-skipped (posa posb)
   "Return non-nil if POSA and POSB are the same, skipped spaces.

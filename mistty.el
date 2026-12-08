@@ -3251,16 +3251,10 @@ Return an interact or nil, if there is noting to do."
            (setq backstage (mistty--get-backstage
                             term mistty--scrolline-home-num))
            (set-buffer backstage)
-           (setq target (mistty--get-marker-from-pool target))
-
-           ;; don't even try to move through trailing ws at the
-           ;; end of the prompt, as they may not exist (Issue #34)
-           (when (save-excursion
-                   (goto-char target)
-                   (skip-chars-forward "[ \t\r\n]")
-                   (eobp))
-             (mistty-log "cursor-to-point: cannot move there (trailing ws)")
-             (mistty--interact-done))
+           ;; Don't try to move past the blank end of the buffer (e.g.
+           ;; trailing newlines or mistty-skip spaces).
+           (setq target (mistty--get-marker-from-pool
+                         (mistty--cap-at-blank-end target)))
 
            ;; Note: point is at cursor in backstage. From now on we
            ;; use (point) for the current position.

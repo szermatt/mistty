@@ -4630,6 +4630,29 @@
                          "$ <>")
                  (mistty-test-content :show (mistty-cursor)))))
 
+(mistty-deftest mistty-test-replay-and-deactivate-mark-on-send (:selected t :type all)
+  (transient-mark-mode 1)
+
+  (mistty-send-text "echo hello !")
+  (mistty-run-command
+   (mistty-test-goto-after "hello")
+   (let ((pos (point)))
+     (insert ", world")
+     (set-mark pos)))
+  (should (region-active-p))
+  ;; While the region is active, replay is inhibited, so when RET is
+  ;; pressed, the change must be replayed and just after the command
+  ;; must be sent.
+  (mistty-send-and-wait-for-prompt
+   :send (lambda ()
+           (execute-kbd-macro (kbd "RET"))))
+  (should-not (region-active-p))
+
+  (should (equal (concat "$ echo hello, world !\n"
+                         "hello, world !\n"
+                         "$ <>")
+                 (mistty-test-content :show (mistty-cursor)))))
+
 (mistty-deftest mistty-test-recovery (:term-size '(80 . 20) :type all)
   ;; Make sure that there's more text in the term buffer than the
   ;; window height allows.

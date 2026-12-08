@@ -2100,10 +2100,9 @@ In all other cases, this command delegate to `newline-and-indent'."
              (> (point) mistty-sync-marker)
              (equal '(region) mistty--inhibit))
       (progn
-        ;; Run inhibit with noschedule to avoid an immediate refresh,
-        ;; just before sending the command.
         (mistty--inhibit-set 'region nil 'noschedule)
         (deactivate-mark)
+        (mistty--pickup-changes)
         (call-interactively #'mistty-send-command))
     (call-interactively #'newline-and-indent)))
 

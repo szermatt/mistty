@@ -2100,6 +2100,9 @@ In all other cases, this command delegate to `newline-and-indent'."
              (> (point) mistty-sync-marker)
              (equal '(region) mistty--inhibit))
       (progn
+        ;; Run inhibit with noschedule to avoid an immediate refresh,
+        ;; just before sending the command.
+        (mistty--inhibit-set 'region nil 'noschedule)
         (deactivate-mark)
         (call-interactively #'mistty-send-command))
     (call-interactively #'newline-and-indent)))
@@ -3226,6 +3229,10 @@ Return an interact or nil, if there is noting to do."
            (cond
             ((not (eq 'prompt (mistty--secondary-mode)))
              (mistty-log "cursor-to-point: cannot move (wrong state)")
+             nil)
+            ((and mistty-goto-cursor-next-time
+                  (not (eq 'off mistty-goto-cursor-next-time)))
+             (mistty-log "cursor-to-point: point will move to cursor")
              nil)
             ((< (mistty-cursor) mistty-sync-marker)
              (mistty-log "cursor-to-point: cannot move there (scrollback)")

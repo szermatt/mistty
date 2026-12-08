@@ -9259,7 +9259,7 @@ preexec_functions+=(osc133_preexec)
                            "$ \n")
                    (mistty-test-content :trim nil)))))
 
-(mistty-deftest mistty-test-move-to-point-with-click-to-move
+(mistty-deftest mistty-test-cursor-to-point-with-click-to-move
     (:type alacritty :shell fish)
   (let ((mistty-allow-click-to-move 'osc133))
     (should (mistty--can-click-to-move-p))
@@ -9275,6 +9275,163 @@ preexec_functions+=(osc133_preexec)
                    (mistty-test-content
                     :trim nil
                     :show (mistty-cursor))))))
+
+(mistty-deftest mistty-test-cursor-to-point
+    (:type all :shell fish)
+  (mistty-send-text "for i in a b c\necho $i\nend")
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo $"))
+  (mistty-wait-for-output :str "echo $" :cursor-at-end t)
+
+  (should (equal (concat "$ for i in a b c\n"
+                         "      echo $<>i\n"
+                         "  end\n")
+                 (mistty-test-content
+                  :trim nil
+                  :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-down
+    (:type all :shell fish)
+  (mistty-send-text "for i in a b c\necho $i\nend")
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "for "))
+  (mistty-wait-for-output :str "for " :cursor-at-end t)
+  (should (equal (concat "$ for <>i in a b c\n"
+                         "      echo $i\n"
+                         "  end\n")
+                 (mistty-test-content :trim nil :show (mistty-cursor))))
+
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "en"))
+  (mistty-wait-for-output :str "en" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c\n"
+                         "      echo $i\n"
+                         "  en<>d\n")
+                 (mistty-test-content :trim nil :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-same-line
+    (:type all :shell fish)
+  (mistty-send-text "echo hello world")
+  ;; Move left on the same line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo "))
+  (mistty-wait-for-output :str "echo " :cursor-at-end t)
+  (should (equal "$ echo <>hello world\n"
+                 (mistty-test-content :trim nil :show (mistty-cursor))))
+
+  ;; Move right on the same line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "hello "))
+  (mistty-wait-for-output :str "hello " :cursor-at-end t)
+  (should (equal "$ echo hello <>world\n"
+                 (mistty-test-content :trim nil :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-wrapped-line
+    (:type all :shell fish)
+  (mistty--send-string mistty-proc (concat "echo " (make-string 80 ?a) " end"))
+  (mistty-wait-for-output :str "end")
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo aaaaa"))
+  (mistty-wait-for-output :str "echo aaaaa" :cursor-at-end t)
+  (should (= (mistty-test-pos-after "echo aaaaa")
+             (mistty-cursor))))
+
+(mistty-deftest mistty-test-cursor-to-point-on-prompt
+    (:type all :shell fish)
+  (mistty-send-text "echo hello")
+  (let ((mistty-expected-issues '(hard-timeout)))
+    (mistty-run-command
+     (goto-char (point-min))))
+  (should (equal "$ <>echo hello\n"
+                 (mistty-test-content :trim nil :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-on-prompt-with-click-to-move
+    (:type alacritty :shell fish)
+  (let ((mistty-allow-click-to-move 'osc133))
+    (should (mistty--can-click-to-move-p))
+    (mistty-send-text "echo hello")
+    (mistty-run-command
+     (goto-char (point-min)))
+    (should-not mistty-expected-issues)
+    (should (equal "$ <>echo hello\n"
+                   (mistty-test-content :trim nil :show (mistty-cursor))))))
+
+(mistty-deftest mistty-test-cursor-to-point-trailing-ws
+    (:type all :shell fish)
+  (mistty-send-text "echo hello")
+  (let ((cursor-before (mistty-cursor)))
+    ;; point is in trailing whitespace/newline at end of buffer; don't
+    ;; even try.
+    (mistty-run-command
+     (goto-char (point-max)))
+    (should (equal cursor-before (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-in-fish-indentation
+    (:type all :shell fish)
+  (mistty-send-text "for i in a b c\necho $i\nend")
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "      ")
+   (backward-char 3))
+  (mistty-wait-for-output :str "$ for i in a b c\n      " :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c\n"
+                         "      <>echo $i\n"
+                         "  end\n")
+                 (mistty-test-content :trim nil :show (mistty-cursor))))
+
+  ;; moving point into the indentation spaces is a no-op
+  (let ((cursor-before (mistty-cursor)))
+    (mistty-run-command
+     (goto-char (point-min))
+     (search-forward "   "))
+    (should (equal cursor-before (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-in-tab-completion
+    (:type all :shell fish)
+  (dotimes (i 4)
+    (mistty-send-text (format "function foobar_%s; echo foobar %s; end" i i))
+    (mistty-send-and-wait-for-prompt))
+  (mistty-send-text "fooba")
+  (let ((start (point))
+        (mistty-expected-issues '(hard-timeout)))
+    (mistty-run-command
+     (mistty-tab-command))
+    (mistty-wait-for-output :str "foobar_" :start start)
+    (let ((cursor-before (mistty-cursor)))
+      (mistty-run-command
+       (goto-char start)
+       (search-forward "foobar_2"))
+      (should (equal cursor-before (mistty-cursor))))))
+
+(mistty-deftest mistty-test-cursor-to-point-can-move-vertically
+    (:type all :shell fish)
+  (let ((mistty-move-vertically-regexps '("^\\$ ")))
+    (mistty-send-text "for i in a b c\necho $i\nend")
+    (should mistty--can-move-vertically)
+    ;; Move up
+    (mistty-run-command
+     (goto-char (point-min))
+     (search-forward "echo $"))
+    (mistty-wait-for-output :str "echo $" :cursor-at-end t)
+    (should (equal (concat "$ for i in a b c\n"
+                           "      echo $<>i\n"
+                           "  end\n")
+                   (mistty-test-content :trim nil :show (mistty-cursor))))
+    ;; Move down
+    (mistty-run-command
+     (goto-char (point-min))
+     (search-forward "en"))
+    (mistty-wait-for-output :str "en" :cursor-at-end t)
+    (should (equal (concat "$ for i in a b c\n"
+                           "      echo $i\n"
+                           "  en<>d\n")
+                   (mistty-test-content :trim nil :show (mistty-cursor))))))
 
 (mistty-deftest mistty-test-app-cursor (:type alacritty)
   (should (equal "\e[A" (mistty--term-translate-key mistty--term (kbd "<up>"))))

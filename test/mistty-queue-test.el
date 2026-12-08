@@ -644,6 +644,64 @@
             (should-not (mistty--queue-empty-p queue)))
         (mistty--cancel-queue queue)))))
 
+(ert-deftest mistty-queue-interact-type ()
+  ;; mistty--queue-interact-type returns the type of the currently running
+  ;; interact. When the queue is empty or *while cleaning up an
+  ;; interact*, it returns nil.
+  (mistty-with-test-process (proc)
+    (let ((queue (mistty--make-queue proc)))
+      (unwind-protect
+          (let ((queries nil)
+                (interact1 (mistty--make-interact 'interact1))
+                (interact2 (mistty--make-interact 'interact2)))
+
+            (setf (mistty--interact-cb interact1)
+                  (lambda (_)
+                    (push `(interact1 ,(mistty--queue-interact-type queue)) queries)
+                    (mistty--interact-wait-for-output-then
+                     (lambda ()
+                       (push `(interact1-followup ,(mistty--queue-interact-type queue)) queries)
+                       (mistty--interact-done)))))
+            (setf (mistty--interact-cleanup interact1)
+                  (lambda ()
+                    (push `(interact1-cleanup ,(mistty--queue-interact-type queue)) queries)))
+
+            (setf (mistty--interact-cb interact2)
+                  (lambda (_)
+                    (push `(interact2 ,(mistty--queue-interact-type queue)) queries)
+                    (mistty--interact-wait-for-output-then #'mistty--interact-done)))
+            (setf (mistty--interact-cleanup interact2)
+                  (lambda ()
+                    (push `(interact2-cleanup ,(mistty--queue-interact-type queue)) queries)))
+
+            (should (equal nil (mistty--queue-interact-type queue)))
+
+            ;; interact1 starts and waits for output; interact2 is queued behind it.
+            (mistty--enqueue queue interact1)
+            (mistty--enqueue queue interact2)
+            (should (equal 'interact1 (mistty--queue-interact-type queue)))
+
+            ;; interact1 runs to completion, is cleaned up, then interact2 starts.
+            (mistty--dequeue queue 'stable)
+
+            (should (equal '((interact1 interact1)
+                             (interact1-followup interact1)
+                             (interact1-cleanup nil)
+                             (interact2 interact2))
+                           (nreverse queries)))
+            (setq queries nil)
+            (should (equal 'interact2 (mistty--queue-interact-type queue)))
+
+            ;; interact2 is cleaned up as the queue is cancelled.
+            (mistty--cancel-queue queue)
+            (should (equal nil (mistty--queue-interact-type queue)))
+
+            (should (equal '((interact2-cleanup nil))
+                           (nreverse queries))))
+
+        ;; teardown
+        (mistty--cancel-queue queue)))))
+
 (mistty-deftest mistty-error-in-interaction (:type all)
   (let ((debug-on-error nil))
     (mistty--enqueue

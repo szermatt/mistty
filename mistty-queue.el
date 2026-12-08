@@ -14,17 +14,17 @@
 ;; along with this program.  If not, see
 ;; `http://www.gnu.org/licenses/'.
 
-;;; Code:
-
-(eval-when-compile
-  (require 'cl-lib))
-
 ;;; Commentary:
 ;;
 ;; This file defines the struct `mistty--queue' to be used in mistty.el.
 ;;
 ;; `mistty--queue' sends strings to the terminal process and reacts to their
 ;; effect asynchronously, using `mistty--interact` instance.
+
+;;; Code:
+
+(eval-when-compile
+  (require 'cl-lib))
 
 (require 'mistty-log)
 (require 'mistty-util)
@@ -310,6 +310,7 @@ send, in reverse order."
         ;; Move on to the next interact
         ('done
          (setq value nil)
+         (setf (mistty--queue-interact queue) nil)
          (mistty--interact-close interact)
          (let ((next-interact (pop (mistty--queue-more-interacts queue))))
            (setf (mistty--queue-interact queue) next-interact)
@@ -344,10 +345,10 @@ scheduled."
   "Clear QUEUE and cancel all pending actions.
 
 The queue remains usable, but empty."
-  (when (mistty--queue-interact queue)
-    (mistty-log "CLOSE %s" (mistty--queue-interact-type queue))
-    (mistty--interact-close (mistty--queue-interact queue))
-    (setf (mistty--queue-interact queue) nil))
+  (when-let* ((interact (mistty--queue-interact queue)))
+    (mistty-log "CLOSE %s" (mistty--interact-type interact))
+    (setf (mistty--queue-interact queue) nil)
+    (mistty--interact-close interact))
   (while (mistty--queue-more-interacts queue)
     (mistty--interact-close (pop (mistty--queue-more-interacts queue))))
   (mistty--cancel-timeout queue)

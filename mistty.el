@@ -3243,10 +3243,7 @@ INTERACT is the calling interaction. TERM is the current terminal."
                  (mistty--interact-send interact click-seq)
                  (mistty--interact-wait-for-output-then
                   done-moving
-                  :pred (lambda ()
-                          (mistty--update-backstage)
-                          (< (abs (mistty--distance (point) target))
-                             (abs initial-distance)))))))
+                  :pred (reduced-distance initial-distance)))))
 
            ;; move vertically
            (let* ((distance (mistty--vertical-distance (point) target))
@@ -3260,14 +3257,8 @@ INTERACT is the calling interaction. TERM is the current terminal."
                (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
                (mistty--interact-wait-for-output-then
                 #'move-horizontally
-                :pred
-                (let ((comparison (cond (can-move-vertically '=)
-                                        ((< distance 0) '<=)
-                                        (t '>=))))
-                  (lambda ()
-                    (mistty--update-backstage)
-                    (funcall comparison 0 (mistty--vertical-distance
-                                           (point) target))))
+                :pred (at-target #'mistty--vertical-distance
+                                 :overshoot (not can-move-vertically))
                 :on-timeout done-moving)))
 
            (move-horizontally))
@@ -3281,11 +3272,31 @@ INTERACT is the calling interaction. TERM is the current terminal."
                 interact (mistty--translate-replay-seq term replay-seq))
                (mistty--interact-wait-for-output-then
                 done-moving
-                :pred (lambda ()
-                        (mistty--update-backstage)
-                        (zerop (mistty--distance (point) target)))))
+                :pred (at-target #'mistty--distance))))
 
-             (funcall done-moving))))
+           (funcall done-moving))
+
+         ;; Return a predicate that becomes true once point is at target.
+         ;;
+         ;; If OVERSHOOT is set, allow overshooting, otherwise the
+         ;; point must be exactly at distance 0 from the target.
+         (at-target (distance-func &key overshoot)
+           (let ((cmp-func (cond
+                              ((not overshoot) '=)
+                              ((> (point) target) '<=)
+                              (t '>=))))
+             (lambda ()
+               (mistty--update-backstage)
+               (funcall cmp-func 0
+                        (funcall distance-func (point) target)))))
+
+         ;; Return a predicate that becomes true once the distance to
+         ;; target is less than initial-distance.
+         (reduced-distance (initial-distance)
+           (lambda ()
+             (mistty--update-backstage)
+             (< (abs (mistty--distance (point) target))
+                (abs initial-distance)))))
 
       (start))))
 

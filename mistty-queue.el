@@ -29,11 +29,14 @@
 (require 'mistty-log)
 (require 'mistty-util)
 
-(defvar mistty-timeout-s 0.5)
-(defvar mistty-stable-delay-s 0.1)
+(defvar mistty-timeout-s 0.5
+  "Report a timeout once that much time passed without output.")
+
+(defvar mistty-stable-delay-s 0.1
+  "Consider the output stable after that much time passed without output.")
 
 (defvar mistty-max-try-count 1
-  "Maximum number of tries in `mistty--interact-wrap-accept'.")
+  "Maximum number of tries in `mistty--interact-wait-for-output-then'.")
 
 (defvar mistty--report-issue-function nil
   "A function that is told about non-fatal issues (debugging).
@@ -428,26 +431,28 @@ After this call, `mistty--interact-next' fails and
 The output is only sent at the end of `mistty-dequeue'."
   (push str (mistty--interact-pending-output interact)))
 
-(cl-defun mistty--interact-wait-for-output-then (then &key pred on-timeout)
+(cl-defun mistty--interact-wait-for-output-then (then &key pred stable-pred on-timeout)
   "Return from current function and wait for process.
 
-This function waits for output from the current interact's process.
+This function waits for output from the current interact's process and
+eventually calls THEN or ON-TIMEOUT.
 
-PRED must be a function that returns non-nil once output has been
-received and the condition is met. It is wrapped with
-`mistty--interact-wrap-accept' before it is used.
+PRED is a predicate for checking intermediate output. Once it succeeds,
+this function calls THEN.
 
-THEN is the function that's called once output has been received and, if
-PRED is set, the condition has been met.
+STABLE-PRED is a predicate for checking stable output. If omitted, PRED
+is used. Once it succeeds, this function calls THEN.
 
-If ON-TIMEOUT is set, and the interact times out waiting for PRED to
-succeed, call ON-TIMEOUT instead of THEN.
+If neither PRED nor STABLE-PRED are set, this function calls THEN as
+soon as some output has been received, whatever it contains.
 
+If the interact times out, this function calls ON-TIMEOUT, if it is set,
+or THEN otherwise.
 
-This call gives back control to the queue."
+This call doesn't return as it gives back control to the queue."
   (unless (functionp then)
     (error "not callable: %S" then))
-  (if (null pred)
+  (if (and (null pred) (null stable-pred))
       (throw 'mistty--interact-return
              (lambda (res)
                (if (eq res 'timeout)
@@ -457,14 +462,26 @@ This call gives back control to the queue."
                      (funcall (or on-timeout then)))
                  (funcall then))))
 
-    ;; Wait for PRED to become true or for a timeout.
-    (when (and mistty--report-issue-function (funcall pred))
+    ;; Predicates must not already be true
+    (when (and mistty--report-issue-function
+               (or (and pred (funcall pred))
+                   (and stable-pred (funcall stable-pred))))
       (funcall mistty--report-issue-function 'already-matching))
+
+    (when (and pred (null stable-pred))
+      (setq stable-pred pred))
+
+    ;; Wait for predicates to become true or for a timeout.
     (let ((try-count 0))
       (cl-labels
           ((accept (res)
              (cond
-              ((funcall pred) (funcall then))
+              ((and (memq res '(stable timeout))
+                    (funcall stable-pred))
+               (funcall then))
+
+              ((and (eq res 'intermediate) pred (funcall pred))
+               (funcall then))
 
               ((eq res 'intermediate)
                (throw 'mistty--interact-return #'accept))

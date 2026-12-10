@@ -3271,8 +3271,51 @@ INTERACT is the calling interaction. TERM is the current terminal."
                (mistty--interact-send
                 interact (mistty--translate-replay-seq term replay-seq))
                (mistty--interact-wait-for-output-then
-                done-moving
-                :pred (at-target #'mistty--distance))))
+                #'maybe-move-more-carefully
+                :pred (at-target #'mistty--distance)
+                :stable-pred
+                (lambda ()
+                  ;; If the cursor stops moving and we're not at the
+                  ;; target yet try to move more carefully in
+                  ;; move-slowly instead of waiting longer and timing
+                  ;; out.
+                  t))))
+
+           (funcall done-moving))
+
+         (maybe-move-more-carefully ()
+           (let ((distance (mistty--distance (point) target)))
+             (when (zerop distance)
+               (funcall done-moving))
+             (if (< distance 0)
+                 (move-left)
+               (move-right))))
+
+         (move-right ()
+           (move-carefully #'move-right '(right) '>))
+
+         (move-left ()
+           (move-carefully #'move-left '(left) '<))
+
+         (move-carefully (self seq cmp-func)
+           (let ((distance (mistty--distance (point) target))
+                 (start-pos (point)))
+             (unless (funcall cmp-func distance 0)
+               (funcall done-moving))
+
+             (mistty-log "move-cursor: %s %s -> %s distance: %s"
+                         seq (point) (marker-position target) distance)
+             (mistty--interact-send
+              interact (mistty--translate-replay-seq term seq))
+             (mistty--interact-wait-for-output-then
+              self
+              :pred (lambda ()
+                      (mistty--update-backstage)
+                      ;; Not using distance in case a whitespace has
+                      ;; been mistakenly marked with mistty-skip. It's
+                      ;; enough that the cursor moved.
+                      (funcall cmp-func (point) start-pos))
+              :on-timeout done-moving))
 
            (funcall done-moving))
 

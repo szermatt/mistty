@@ -1957,10 +1957,44 @@
     (:shell (bash zsh fish) :type all)
   (should mistty-bracketed-paste)
 
-  ;; The following triggers zsh trailing whitespace issue on all
-  ;; lines but the last, making it impossible for MisTTY to know how
-  ;; many trailing spaces to skip when moving.
-  ;; https://github.com/szermatt/mistty/issues/34
+  (mistty-test-setup-issue-34)
+  (mistty-wait-for-output :str "rest.\"" :cursor-at-end t)
+
+  (mistty-test-multiline-movements))
+
+(mistty-deftest mistty-test-multiline-movements-fallback
+    (:type all :shell ((zsh "
+beginning-of-prompt() {
+  CURSOR=0
+}
+zle -N beginning-of-prompt
+
+end-of-prompt() {
+  CURSOR=${#BUFFER}
+}
+zle -N end-of-prompt
+
+bindkey '^A' beginning-of-prompt
+bindkey '^E' end-of-prompt")))
+  ;; This test disables the normal behavior of C-a and C-e in zsh and
+  ;; makes sure multiline movements with trailing spaces still pass.
+  ;; In such a situation, mistty falls back to moving keys left and
+  ;; right one by one.
+  ;;
+  ;; This is meant for unforseen special cases and other
+  ;; command-lines.
+
+  (mistty-test-setup-issue-34)
+  (mistty-wait-for-output :str "rest.\"" :cursor-at-end t)
+
+  (mistty-test-multiline-movements))
+
+(defun mistty-test-setup-issue-34 ()
+  "The following triggers zsh trailing whitespace issue.
+
+  All lines but the last have trailing whitespace, making it impossible
+  for MisTTY to know how many trailing spaces to skip when moving.
+  https://github.com/szermatt/mistty/issues/34"
   (mistty--send-string
    mistty-proc
    (format "echo \"hello, world%sworld, and the%sthe rest%srest.\""
@@ -1975,10 +2009,7 @@
            (concat
             (mistty--term-translate-key mistty--term [left] 4)
             (mistty--term-translate-key mistty--term [?\C-k])
-            (mistty--maybe-bracketed-str "\n"))))
-  (mistty-wait-for-output :str "rest.\"" :cursor-at-end t)
-
-  (mistty-test-multiline-movements))
+            (mistty--maybe-bracketed-str "\n")))))
 
 (mistty-deftest mistty-test-multiline-movements-after-insert-newline
     (:shell (bash zsh fish) :type all)

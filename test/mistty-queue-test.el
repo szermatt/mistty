@@ -235,24 +235,15 @@
     (should (equal '(hard-timeout) issues))))
 
 (ert-deftest mistty-queue-wait-for-output-already-matching ()
-  (dolist (case `((:pred ,(lambda () t) :event intermediate)
-                  (:stable-pred ,(lambda () t) :event stable)
-                  (:pred ,(lambda () t) :stable-pred ,(lambda () t) :event intermediate)
-                  (:pred ,(lambda () nil) :stable-pred ,(lambda () t) :event stable)))
-    (let* ((issues nil)
-           (mistty--report-issue-function (lambda (issue) (push issue issues)))
-           (interact (mistty--interact already (i)
-                       (mistty--interact-wait-for-output-then
-                        #'mistty--interact-done
-                        ;; Predicates must not immediately match,
-                        ;; otherwise why bother waiting? This is usually
-                        ;; the sign that the predicate was not written
-                        ;; properly.
-                        :pred (plist-get case :pred)
-                        :stable-pred (plist-get case :stable-pred)))))
-      (setf (mistty--interact-cb interact) (mistty--interact-next interact))
-      (should (equal '(already-matching) issues))
-      (should (eq 'done (mistty--interact-next interact (plist-get case :event)))))))
+  (let* ((issues nil)
+         (mistty--report-issue-function (lambda (issue) (push issue issues)))
+         (interact (mistty--interact already (i)
+                     (mistty--interact-wait-for-output-then
+                      #'mistty--interact-done
+                      :pred (lambda() t)))))
+    (setf (mistty--interact-cb interact) (mistty--interact-next interact))
+    (should (equal '(already-matching) issues))
+    (should (eq 'done (mistty--interact-next interact 'intermediate)))))
 
 (ert-deftest mistty-queue-wait-for-output-until-pred-matches ()
   (let* ((issues nil)
@@ -338,29 +329,29 @@
                                     (setq called 'timeout)
                                     (mistty--interact-done))))))
     (setf (mistty--interact-cb interact) (mistty--interact-next interact))
-    ;; Called once for the already-matching check.
-    (should (= 1 stable-pred-calls))
-    (should (null issues))
 
     ;; Intermediate output never invokes stable-pred and keeps waiting,
     ;; even if ready is true.
     (setq ready t)
+    (setq stable-pred-calls 0)
     (let ((cb (mistty--interact-next interact 'intermediate)))
+      (should (functionp cb))
+      (setf (mistty--interact-cb interact) cb))
+    (should (= 0 stable-pred-calls))
+
+    ;; Stable output invokes stable-pred; when nil it retries.
+    (setq ready nil)
+    (setq stable-pred-calls 0)
+    (let ((cb (mistty--interact-next interact 'stable)))
       (should (functionp cb))
       (setf (mistty--interact-cb interact) cb))
     (should (= 1 stable-pred-calls))
 
-    ;; Stable output invokes stable-pred; when nil it retries.
-    (setq ready nil)
-    (let ((cb (mistty--interact-next interact 'stable)))
-      (should (functionp cb))
-      (setf (mistty--interact-cb interact) cb))
-    (should (= 2 stable-pred-calls))
-
     ;; Once ready on stable, calls then without reporting any issues.
     (setq ready t)
+    (setq stable-pred-calls 0)
     (should (eq 'done (mistty--interact-next interact 'stable)))
-    (should (= 3 stable-pred-calls))
+    (should (= 1 stable-pred-calls))
     (should (eq 'then called))
     (should (null issues))))
 
@@ -387,25 +378,25 @@
                                     (setq called 'timeout)
                                     (mistty--interact-done))))))
     (setf (mistty--interact-cb interact) (mistty--interact-next interact))
-    ;; Both predicates checked once for already-matching.
-    (should (= 1 pred-calls))
-    (should (= 1 stable-calls))
-    (should (null issues))
 
     ;; Intermediate checks only pred, not stable-pred.
     (setq stable-ready t)
+    (setq pred-calls 0)
+    (setq stable-calls 0)
     (let ((cb (mistty--interact-next interact 'intermediate)))
       (should (functionp cb))
       (setf (mistty--interact-cb interact) cb))
-    (should (= 2 pred-calls))
-    (should (= 1 stable-calls))
+    (should (= 1 pred-calls))
+    (should (= 0 stable-calls))
 
     ;; When pred matches on intermediate, succeeds immediately.
-    (setq pred-ready t
-          stable-ready nil)
+    (setq pred-ready t)
+    (setq stable-ready nil)
+    (setq pred-calls 0)
+    (setq stable-calls 0)
     (should (eq 'done (mistty--interact-next interact 'intermediate)))
-    (should (= 3 pred-calls))
-    (should (= 1 stable-calls))
+    (should (= 1 pred-calls))
+    (should (= 0 stable-calls))
     (should (eq 'then called))
     (should (null issues))))
 

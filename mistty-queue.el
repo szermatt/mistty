@@ -438,10 +438,11 @@ This function waits for output from the current interact's process and
 eventually calls THEN or ON-TIMEOUT.
 
 PRED is a predicate for checking intermediate output. Once it succeeds,
-this function calls THEN.
+this function calls THEN. It is an error for this predicate to succeed
+at the time this function is called, before any new output has come.
 
 STABLE-PRED is a predicate for checking stable output. If omitted, PRED
-is used. Once it succeeds, this function calls THEN.
+is used. Once it succeeds, this function calls THEN.g466
 
 If neither PRED nor STABLE-PRED are set, this function calls THEN as
 soon as some output has been received, whatever it contains.
@@ -462,10 +463,8 @@ This call doesn't return as it gives back control to the queue."
                      (funcall (or on-timeout then)))
                  (funcall then))))
 
-    ;; Predicates must not already be true
-    (when (and mistty--report-issue-function
-               (or (and pred (funcall pred))
-                   (and stable-pred (funcall stable-pred))))
+    ;; pred must not already be true
+    (when (and mistty--report-issue-function pred (funcall pred))
       (funcall mistty--report-issue-function 'already-matching))
 
     (when (and pred (null stable-pred))

@@ -589,16 +589,21 @@ directly to the terminal. This is defined in @cite{mistty-prompt-map}.
 
 If you start a command that takes over the whole screen, such as
 @cite{less} or @cite{vi}, the mode line switches to @code{misTTY [_] ⌨}. This tells
-you that the terminal is in the fullscreen state and that normal Emacs
-editing tools are not available. The terminal area functions just like
-a normal terminal and most key sequences - by default, all but the
-ones starting with @cite{C-c} and @cite{C-x} - are sent to the terminal
-application. This is defined in @cite{mistty-fullscreen-mode-map}.
+you that the terminal is in the fullscreen state. The terminal area
+functions just like a normal terminal and most key sequences - by
+default, all but the ones starting with @cite{C-c} and @cite{C-x}, plus @cite{M-x} -
+are sent directly to the terminal application. This is defined in
+@cite{mistty-fullscreen-mode-map}.
 
-Remember MisTTY cannot replay local changes in fullscreen mode; all it
-does is send out keys to the terminal. Notably, @cite{yank} and @cite{yank-pop}
-aren’t available in this mode but @cite{M-x mistty-yank}, bound by default
-to @code{C-c C-y}, can paste text as @cite{yank} would.
+In fullscreen mode, MisTTY supports only limited editing in the
+terminal zone: inserts and single-line deletes at the cursor position
+are replayed to the terminal, while other edits are reverted. Because
+@cite{mistty-fullscreen-mode-map} forwards keys such as @code{C-y} to the
+terminal, @cite{M-x mistty-yank}, bound by default to @code{C-c C-y}, can
+be used to paste text directly without switching keymaps. You can also
+run editing commands via @cite{M-x} or switch keymaps with @code{C-c C-k}
+to use Emacs commands that insert or delete text at the cursor (such
+as @cite{yank} or @cite{backward-kill-word}).
 
 @cartouche
 @quotation Note 
@@ -638,15 +643,23 @@ model, the mode-line shows @code{misTTY [#]}.
 
 The exit key can be configured with @cite{M-x configure-option mistty-exit-capture-keyboard-key}.
 
-Two additional modes are worth noting:
+Three additional modes are worth noting:
+
+When no prompt is detected - for example while a command is running
+and waiting for input without a recognized prompt - the mode line
+shows @code{misTTY …}. In this non-prompt mode, @cite{mistty-prompt-map}
+remains active, and MisTTY supports the same limited editing as in
+fullscreen mode: inserts and single-line deletes at the cursor
+position are replayed to the terminal, while other edits are reverted.
 
 When, in prompt mode, MisTTY detects a special shell prompt, such as
 i-search or reverse-i-search, the mode line switches to @code{misTTY ←↑↓→}.
-This tells you that most Emacs editing tools are not available - only
-those that append or delete text from the end such as @cite{yank} or
-@cite{backward-kill-word}, but most importantly that the arrow keys are
-sent to the terminal. This is configured using @cite{M-x configure-option mistty-special-prompt-regexps} and the keybinding is defined in
-@cite{mistty-special-prompt-map}. This is described in @ref{11,,Backward Search}
+This tells you that editing is limited to inserts and single-line
+deletes at the cursor position, such as @cite{yank} or @cite{backward-kill-word},
+and that the arrow keys are sent to the terminal. This is configured
+using @cite{M-x configure-option mistty-special-prompt-regexps} and the
+keybinding is defined in @cite{mistty-special-prompt-map}. This is
+described in @ref{11,,Backward Search}.
 
 When, in prompt mode, MisTTY detects an Emacs command that multiple
 commands to execute, the mode-line switches to @code{misTTY …} to signal
@@ -2256,8 +2269,9 @@ the shell exits successfully, with @code{mistty-kill-buffer} or
 @code{mistty-entered-fullscreen-hook} is a normal hook called from
 within a MisTTY buffer just after switching to fullscreen mode.
 
-In this mode, @code{mistty-fullscreen} is non-nil and Emacs commands
-cannot modify the terminal zone.
+In this mode, @code{mistty-fullscreen} is non-nil and editing in the
+terminal zone is limited to inserts and single-line deletes at the
+cursor.
 
 @node mistty-left-fullscreen-hook,mistty-prompt-opened-hook,mistty-entered-fullscreen-hook,Hooks
 @anchor{extensions mistty-left-fullscreen-hook}@anchor{5d}
@@ -2267,9 +2281,10 @@ cannot modify the terminal zone.
 @code{mistty-left-fullscreen-hook} is a normal hook called from
 within a MisTTY buffer just after switching back to normal mode.
 
-In this mode, @code{mistty-fullscreen} is nil and Emacs commands
-can modify the terminal zone and MisTTY will attempt to send the
-changes to terminal application.
+In this mode, @code{mistty-fullscreen} is nil and Emacs commands can
+modify the terminal zone normally on prompts, with MisTTY replaying
+the changes to the terminal application (and falling back to limited
+editing at the cursor outside of prompts).
 
 @node mistty-prompt-opened-hook,mistty-command-started-hook,mistty-left-fullscreen-hook,Hooks
 @anchor{extensions mistty-prompt-opened-hook}@anchor{5e}

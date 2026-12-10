@@ -353,16 +353,21 @@ directly to the terminal. This is defined in `mistty-prompt-map`.
 
 If you start a command that takes over the whole screen, such as
 `less` or `vi`, the mode line switches to ``misTTY [_] ⌨``. This tells
-you that the terminal is in the fullscreen state and that normal Emacs
-editing tools are not available. The terminal area functions just like
-a normal terminal and most key sequences - by default, all but the
-ones starting with `C-c` and `C-x` - are sent to the terminal
-application. This is defined in `mistty-fullscreen-mode-map`.
+you that the terminal is in the fullscreen state. The terminal area
+functions just like a normal terminal and most key sequences - by
+default, all but the ones starting with `C-c` and `C-x`, plus `M-x` -
+are sent directly to the terminal application. This is defined in
+`mistty-fullscreen-mode-map`.
 
-Remember MisTTY cannot replay local changes in fullscreen mode; all it
-does is send out keys to the terminal. Notably, `yank` and `yank-pop`
-aren't available in this mode but `M-x mistty-yank`, bound by default
-to :kbd:`C-c C-y`, can paste text as `yank` would.
+In fullscreen mode, MisTTY supports only limited editing in the
+terminal zone: inserts and single-line deletes at the cursor position
+are replayed to the terminal, while other edits are reverted. Because
+`mistty-fullscreen-mode-map` forwards keys such as :kbd:`C-y` to the
+terminal, `M-x mistty-yank`, bound by default to :kbd:`C-c C-y`, can
+be used to paste text directly without switching keymaps. You can also
+run editing commands via `M-x` or switch keymaps with :kbd:`C-c C-k`
+to use Emacs commands that insert or delete text at the cursor (such
+as `yank` or `backward-kill-word`).
 
 .. note::
    The examples in this section show icons displayed for the default
@@ -403,16 +408,24 @@ model, the mode-line shows ``misTTY [#]``.
 The exit key can be configured with `M-x configure-option
 mistty-exit-capture-keyboard-key`.
 
-Two additional modes are worth noting:
+Three additional modes are worth noting:
+
+When no prompt is detected - for example while a command is running
+and waiting for input without a recognized prompt - the mode line
+shows ``misTTY …``. In this non-prompt mode, `mistty-prompt-map`
+remains active, and MisTTY supports the same limited editing as in
+fullscreen mode: inserts and single-line deletes at the cursor
+position are replayed to the terminal, while other edits are reverted.
 
 When, in prompt mode, MisTTY detects a special shell prompt, such as
-i-search or reverse-i-search, the mode line switches to ``misTTY ←↑↓→``.
-This tells you that most Emacs editing tools are not available - only
-those that append or delete text from the end such as `yank` or
-`backward-kill-word`, but most importantly that the arrow keys are
-sent to the terminal. This is configured using `M-x configure-option
-mistty-special-prompt-regexps` and the keybinding is defined in
-`mistty-special-prompt-map`. This is described in :ref:`bs`
+i-search or reverse-i-search, the mode line switches to ``misTTY
+←↑↓→``. This tells you that editing is limited to inserts and
+single-line deletes at the cursor position, such as `yank`,
+`backward-kill-word` or `completion-at-point`, and that the arrow keys
+are sent to the terminal. This is configured using `M-x
+configure-option mistty-special-prompt-regexps` and the keybinding is
+defined in `mistty-special-prompt-map`. This is described in
+:ref:`bs`.
 
 When, in prompt mode, MisTTY detects an Emacs command that multiple
 commands to execute, the mode-line switches to ``misTTY …`` to signal

@@ -92,8 +92,9 @@ mistty-entered-fullscreen-hook
 :code:`mistty-entered-fullscreen-hook` is a normal hook called from
 within a MisTTY buffer just after switching to fullscreen mode.
 
-In this mode, :code:`mistty-fullscreen` is non-nil and Emacs commands
-cannot modify the terminal zone.
+In this mode, :code:`mistty-fullscreen` is non-nil and editing in the
+terminal zone is limited to inserts and single-line deletes at the
+cursor.
 
 mistty-left-fullscreen-hook
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -101,9 +102,10 @@ mistty-left-fullscreen-hook
 :code:`mistty-left-fullscreen-hook` is a normal hook called from
 within a MisTTY buffer just after switching back to normal mode.
 
-In this mode, :code:`mistty-fullscreen` is nil and Emacs commands
-can modify the terminal zone and MisTTY will attempt to send the
-changes to terminal application.
+In this mode, :code:`mistty-fullscreen` is nil and Emacs commands can
+modify the terminal zone normally on prompts, with MisTTY replaying
+the changes to the terminal application (and falling back to limited
+editing at the cursor outside of prompts).
 
 mistty-prompt-opened-hook
 ^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1038,7 +1038,7 @@ fullscreen mode."
   (mistty--term-alacritty-mouse term))
 
 (cl-defmethod mistty--term-empty-screen-p ((term mistty--term-alacritty))
-  "Return non-nil if the screen is completely empty."
+  "Return non-nil if the screen for TERM is completely empty."
   (mistty-alacritty-vt-screen-is-empty (mistty--term-alacritty-vterm term)))
 
 (defun mistty--alacritty-mouse-event-params

@@ -854,7 +854,7 @@ to the terminal."
   (mistty--list-basic-types-from-map mistty--eterm-key-map))
 
 (cl-defmethod mistty--term-empty-screen-p ((term mistty--term-eterm))
-  "Return non-nil if the screen is completely empty."
+  "Return non-nil if the screen for TERM is completely empty."
   (mistty--with-live-buffer (mistty--term-eterm-buf term)
     (save-excursion
       (goto-char term-home-marker)

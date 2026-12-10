@@ -2422,3 +2422,40 @@
         (should (equal 'click (alist-get 'mouse mode-alist)))
         (should-not (alist-get 'cursor mode-alist))
         (should (alist-get 'report-focus mode-alist)))))
+
+(mistty-deftest mistty-alacritty-vt-screen-is-empty
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 20 4 nil)))
+    (mistty-alacritty-vt-enable-scrollback vterm)
+
+    ;; Initial screen is empty
+    (should (mistty-alacritty-vt-screen-is-empty vterm))
+
+    ;; Whitespace and tabs are ignored
+    (mistty-alacritty-vt-process-bytes vterm "   \t\r\n  \t \r\n" #'ignore)
+    (should (mistty-alacritty-vt-screen-is-empty vterm))
+
+    ;; Non-whitespace makes screen non-empty
+    (mistty-alacritty-vt-process-bytes vterm "hello" #'ignore)
+    (should-not (mistty-alacritty-vt-screen-is-empty vterm))
+
+    ;; Clearing the screen makes it empty again
+    (mistty-alacritty-vt-process-bytes vterm "\e[2J" #'ignore)
+    (should (mistty-alacritty-vt-screen-is-empty vterm))
+
+    ;; Scrollback is ignored when checking if screen is empty
+    (mistty-alacritty-vt-process-bytes vterm "\e[H0\r\n1\r\n2\r\n3" #'ignore)
+    (should-not (mistty-alacritty-vt-screen-is-empty vterm))
+    (mistty-alacritty-vt-process-bytes vterm "\r\n\r\n\r\n\r\n" #'ignore)
+    (should (> (mistty-alacritty-vt-scrollback-line-count vterm) 0))
+    (should (mistty-alacritty-vt-screen-is-empty vterm))
+
+    ;; Alt screen is checked independently of main screen
+    (mistty-alacritty-vt-process-bytes vterm "main" #'ignore)
+    (should-not (mistty-alacritty-vt-screen-is-empty vterm))
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1049h" #'ignore)
+    (should (mistty-alacritty-vt-screen-is-empty vterm))
+    (mistty-alacritty-vt-process-bytes vterm "alt" #'ignore)
+    (should-not (mistty-alacritty-vt-screen-is-empty vterm))
+    (mistty-alacritty-vt-process-bytes vterm "\e[?1049l" #'ignore)
+    (should-not (mistty-alacritty-vt-screen-is-empty vterm))))

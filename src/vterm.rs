@@ -443,6 +443,21 @@ impl VTerm {
         }
     }
 
+    /// Return true if the terminal screen is empty.
+    ///
+    /// White spaces and tabs are ignored.
+    pub(crate) fn screen_is_empty(&self) -> bool {
+        for (_, row) in self.grid().screen_iter() {
+            for (_, cell) in row.iter() {
+                if cell.c != ' ' && cell.c != '\t' {
+                    return false;
+                }
+            }
+        }
+
+        true
+    }
+
     /// Scrolline that correspond to the first line in the terminal.
     ///
     /// This is the scrolline at which stored history starts, then
@@ -3642,5 +3657,64 @@ mod tests {
             "e\u{030A}a\u{0300} \u{5BDB}\u{5BDB}",
             row_to_string(&fixture.vterm.grid()[Line(0)])
         );
+    }
+
+    #[test]
+    fn screen_is_empty_initial_and_whitespace() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.resize(10, 4);
+
+        assert!(fixture.vterm.screen_is_empty());
+
+        fixture.process_bytes(b"   \t\r\n  \t \r\n\t");
+        assert!(fixture.vterm.screen_is_empty());
+    }
+
+    #[test]
+    fn screen_is_empty_with_content_and_clear() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.resize(10, 4);
+
+        fixture.process_bytes(b"\r\n\r\n   x");
+        assert!(!fixture.vterm.screen_is_empty());
+
+        // Clear screen
+        fixture.process_bytes(b"\x1b[2J");
+        assert!(fixture.vterm.screen_is_empty());
+    }
+
+    #[test]
+    fn screen_is_empty_ignores_scrollback() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.resize(10, 3);
+        fixture.vterm.enable_scrollback();
+
+        fixture.process_bytes(b"line 0\r\nline 1\r\nline 2");
+        assert!(!fixture.vterm.screen_is_empty());
+
+        // Push all content into scrollback, leaving the screen empty
+        fixture.process_bytes(b"\r\n\r\n\r\n");
+        assert!(fixture.vterm.grid().history_size() >= 3);
+        assert!(fixture.vterm.screen_is_empty());
+    }
+
+    #[test]
+    fn screen_is_empty_alt_screen() {
+        let mut fixture = Fixture::setup();
+        fixture.vterm.resize(10, 4);
+
+        fixture.process_bytes(b"main screen");
+        assert!(!fixture.vterm.screen_is_empty());
+
+        // Entering alt screen starts with an empty screen
+        fixture.process_bytes(b"\x1b[?1049h");
+        assert!(fixture.vterm.screen_is_empty());
+
+        fixture.process_bytes(b"alt");
+        assert!(!fixture.vterm.screen_is_empty());
+
+        // Leaving alt screen restores non-empty main screen
+        fixture.process_bytes(b"\x1b[?1049l");
+        assert!(!fixture.vterm.screen_is_empty());
     }
 }

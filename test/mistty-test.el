@@ -9909,3 +9909,81 @@ preexec_functions+=(osc133_preexec)
       (should-not (marker-position hello-marker))
       (with-current-buffer backstage
         (should (equal "" (buffer-string)))))))
+
+(mistty-deftest mistty-test-empty-screen-p (:type all)
+  ;; Prompt is visible on screen
+  (should-not (mistty--term-empty-screen-p mistty--term))
+
+  ;; Clear screen and wait for input: screen should be empty
+  (mistty-send-text "printf '\\e[2J\\e[H'; read -s l")
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output
+   :test (lambda () (mistty--term-empty-screen-p mistty--term)))
+  (should (mistty--term-empty-screen-p mistty--term))
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output
+   :test (lambda () (not (mistty--term-empty-screen-p mistty--term))))
+
+  ;; Clear screen and print only spaces, tabs and newlines: still empty
+  (mistty-send-text "printf '\\e[2J\\e[H   \\t\\r\\n  \\t '; read -s l")
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output
+   :test (lambda () (mistty--term-empty-screen-p mistty--term)))
+  (should (mistty--term-empty-screen-p mistty--term))
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output
+   :test (lambda () (not (mistty--term-empty-screen-p mistty--term))))
+
+  ;; Clear screen and print only brackets: must not be treated as empty
+  (mistty-send-text "printf '\\e[2J\\e[H[]'; read -s l")
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output :str "[]" :start mistty-sync-marker)
+  (should-not (mistty--term-empty-screen-p mistty--term))
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output :str "$ " :start mistty-sync-marker))
+
+(mistty-deftest mistty-test-empty-screen-skips-intermediate (:type all)
+  ;; Case 1: screen clears and stays empty -> no 'intermediate, only 'stable
+  (mistty-send-text "echo -n 'read> '; read -s l; printf '\\e[2J\\e[H'; read -s l2")
+  (mistty-send-and-wait-for-prompt :prompt "read> ")
+  (let ((events nil)
+        (mistty-stable-delay-s 0.1))
+    (mistty--enqueue
+     mistty--queue
+     (mistty--interact test (interact)
+       (cl-labels ((on-event (event)
+                     (push (cons event (and (mistty--term-empty-screen-p mistty--term) t))
+                           events)
+                     (if (eq event 'stable)
+                         (mistty--interact-done)
+                       (throw 'mistty--interact-return #'on-event))))
+         (mistty--interact-send interact "\C-m")
+         (throw 'mistty--interact-return #'on-event))))
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (should (equal '((stable . t)) (nreverse events))))
+  (mistty--send-string mistty-proc "\C-m")
+  (mistty-wait-for-output :str "$ " :start mistty-sync-marker)
+
+  ;; Case 2: screen clears briefly then prints content -> empty screen
+  ;; does not trigger 'intermediate, non-empty content does.
+  (mistty-send-text
+   "echo -n 'r> '; read -s l; printf '\\e[2J\\e[H'; sleep 0.05; echo ok")
+  (mistty-send-and-wait-for-prompt :prompt "r> ")
+  (let ((events nil)
+        (mistty-stable-delay-s 0.5))
+    (mistty--enqueue
+     mistty--queue
+     (mistty--interact test (interact)
+       (cl-labels ((on-event (event)
+                     (push (cons event (and (mistty--term-empty-screen-p mistty--term) t))
+                           events)
+                     (if (or (eq event 'stable)
+                             (mistty-test-find-p "ok" mistty-sync-marker))
+                         (mistty--interact-done)
+                       (throw 'mistty--interact-return #'on-event))))
+         (mistty--interact-send interact "\C-m")
+         (throw 'mistty--interact-return #'on-event))))
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (setq events (nreverse events))
+    (should-not (member '(intermediate . t) events))
+    (should (member '(intermediate . nil) events))))

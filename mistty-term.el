@@ -231,6 +231,9 @@ Changes to this value are reported to the callback request-report-mouse
 passed to `mistty--create-term`."
   nil)
 
+(cl-defgeneric mistty--term-empty-screen-p (_term)
+  "Return non-nil if the screen is completely empty.")
+
 (provide 'mistty-term)
 
 ;;; mistty-term.el ends here

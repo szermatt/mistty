@@ -1443,7 +1443,11 @@ terminal region of WORK-BUFFER in sync with the terminal."
            (progn
              (mistty--cancel-timeout mistty--queue)
              (mistty--refresh)
-             (mistty--dequeue mistty--queue 'intermediate)
+             (unless (mistty--term-empty-screen-p mistty--term)
+               ;; Don't bother reporting an empty screen as
+               ;; intermediate state; it would just serve to
+               ;; invalidate markers.
+               (mistty--dequeue mistty--queue 'intermediate))
              (mistty--dequeue-with-timer mistty--queue 'stable))
          (mistty--refresh)))))
 

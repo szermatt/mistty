@@ -853,6 +853,14 @@ to the terminal."
   "List the basic type of special event types (special keys)."
   (mistty--list-basic-types-from-map mistty--eterm-key-map))
 
+(cl-defmethod mistty--term-empty-screen-p ((term mistty--term-eterm))
+  "Return non-nil if the screen is completely empty."
+  (mistty--with-live-buffer (mistty--term-eterm-buf term)
+    (save-excursion
+      (goto-char term-home-marker)
+      (skip-chars-forward " \t\r\n")
+      (eobp))))
+
 (defun mistty--term-postprocess-changed (accum term)
   "Set \\='mistty-skip on the regions changed since last call.
 

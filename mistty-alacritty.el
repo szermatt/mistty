@@ -185,6 +185,7 @@ for some reason unless NOERROR is non-nil."
 (declare-function mistty-alacritty-vt-render nil (term cursor skip_above))
 (declare-function mistty-alacritty-vt-render-screen nil (term cursor))
 (declare-function mistty-alacritty-vt-resize nil (term w h))
+(declare-function mistty-alacritty-vt-screen-is-empty nil (term))
 (declare-function mistty-alacritty-vt-scrollback-line-count nil (term))
 (declare-function mistty-alacritty-vt-scrolline-at-screen-top nil (term))
 (declare-function mistty-alacritty-vt-start-regexp-prompt nil (term start))
@@ -1035,6 +1036,10 @@ fullscreen mode."
 (cl-defmethod mistty--term-mouse-reporting ((term mistty--term-alacritty))
   "Return the current mouse reporting level for TERM."
   (mistty--term-alacritty-mouse term))
+
+(cl-defmethod mistty--term-empty-screen-p ((term mistty--term-alacritty))
+  "Return non-nil if the screen is completely empty."
+  (mistty-alacritty-vt-screen-is-empty (mistty--term-alacritty-vterm term)))
 
 (defun mistty--alacritty-mouse-event-params
     (term action button mods start-posn move-posn sync-pos)

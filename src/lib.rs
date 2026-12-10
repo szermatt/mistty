@@ -90,6 +90,14 @@ fn update_options(term: &mut VTermFacade, options_plist: Value<'_>) -> Result<()
     Ok(())
 }
 
+/// Check whether the terminal screen is empty.
+///
+/// This check ignores scrollback.
+#[defun]
+fn screen_is_empty(term: &mut VTermFacade) -> Result<bool> {
+    Ok(term.vterm.screen_is_empty())
+}
+
 /// Return the scrolline that correspond to the top of the screen.
 #[defun]
 fn scrolline_at_screen_top(term: &mut VTermFacade) -> Result<Scrolline> {

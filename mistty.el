@@ -4314,13 +4314,27 @@ mode."
       (setq mistty--last-secondary-mode mode)
       (mistty--run-hook 'mistty-secondary-mode-changed-hook mode))))
 
+(defun mistty--default-secondary-mode-map ()
+  "Return the default secondary mode map, before any override.
+
+This takes `mistty-default-keymap' into account, except for modes that
+have no map (such as `dead', `off' and `capture')."
+  (when-let* ((map-id (mistty--secondary-mode :map)))
+    (pcase mistty-default-keymap
+      ('prompt (if (eq map-id 'fullscreen-mode-map)
+                   'prompt-map
+                 map-id))
+      ('fullscreen 'fullscreen-mode-map)
+      (_ map-id))))
+
 (defun mistty--secondary-mode-map ()
   "Return the secondary mode map.
 
-This merges the map configured in `mistty--secondary-mode-alist' with
-`mistty--secondary-mode-map-override'"
-  (when-let* ((map-id (mistty--secondary-mode :map)))
-    (or mistty--secondary-mode-map-override map-id)))
+This merges the default map for the current secondary mode (taking
+`mistty-default-keymap' into account) with
+`mistty--secondary-mode-map-override'."
+  (when-let* ((default (mistty--default-secondary-mode-map)))
+    (or mistty--secondary-mode-map-override default)))
 
 (defun mistty--mouse-reporting-active-p (&optional secondary-mode)
   "Return non-nil if mouse events should currently be reported to the terminal.
@@ -4404,9 +4418,9 @@ SECONDARY-MODE is the current secondary mode, or nil to query
 (defun mistty-keymap-auto ()
   "Switch back to the default map for the mode.
 
-This switches back to using `mistty-prompt-map' or
-`mistty-fullscreen-mode-map' as appropriate for the current terminal
-mode. This reverts any override set by `mistty-toggle-keymap'.
+This switches back to the default keymap configured by
+`mistty-default-keymap' for the current terminal mode. This reverts any
+override set by `mistty-toggle-keymap'.
 
 This is equivalent to calling `mistty-toggle-keymap' with an argument
 \\='auto."
@@ -4423,7 +4437,8 @@ When called with an argument MAP, the behavior depends on the argument
 value:
 
 If MAP is \\='toggle or nil, toggle the fullscreen map on or off.
-If MAP is \\='auto, switch back to the default.
+If MAP is \\='auto, switch back to the default configured by
+    `mistty-default-keymap'.
 If MAP is \\='fullscreen, force the fullscreen map on,
     `mistty-fullscreen-mode-map'.
 If MAP is \\='prompt, force the prompt map on, `mistty-prompt-map'.
@@ -4450,11 +4465,11 @@ state changes, as the default value of both
        (setq mistty--secondary-mode-map-override 'prompt-map)
        (mistty--update-secondary-mode)))
     ((or 'toggle (pred null))
-     (let* ((auto (mistty--secondary-mode :map))
+     (let* ((auto (mistty--default-secondary-mode-map))
             (current (or mistty--secondary-mode-map-override auto))
-            (goal (if (eq current 'prompt-map)
-                      'fullscreen-mode-map
-                    'prompt-map)))
+            (goal (if (eq current 'fullscreen-mode-map)
+                      'prompt-map
+                    'fullscreen-mode-map)))
        (cond
         ((eq goal auto)
          (mistty-toggle-keymap 'auto))

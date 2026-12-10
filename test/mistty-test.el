@@ -6591,6 +6591,160 @@ preexec_functions+=(osc133_preexec)
   (mistty-toggle-keymap 'toggle)
   (should (eq 'fullscreen-mode-map mistty--secondary-mode-map-override)))
 
+(mistty-deftest mistty-test-default-keymap-prompt (:selected t :type all)
+  (let ((mistty-default-keymap 'prompt)
+        (mistty-prompt-map (make-sparse-keymap "prompt"))
+        (mistty-fullscreen-mode-map (make-sparse-keymap "fs"))
+        (events nil))
+    (define-key mistty-prompt-map
+                "t" (lambda () (interactive) (push 'prompt-t events)))
+    (define-key mistty-prompt-map
+                "p" (lambda () (interactive) (push 'prompt-p events)))
+    (define-key mistty-fullscreen-mode-map
+                "t" (lambda () (interactive) (push 'fs-t events)))
+    (define-key mistty-fullscreen-mode-map
+                "f" (lambda () (interactive) (push 'fs-f events)))
+    (mistty--update-secondary-mode)
+
+    ;; In prompt mode, prompt-map is installed, fullscreen-mode-map is not.
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Toggle to fullscreen map in prompt mode
+    (mistty-toggle-keymap)
+    (should (eq 'fullscreen-mode-map mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Toggle back to prompt map (clears override)
+    (mistty-toggle-keymap)
+    (should (eq nil mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Enter fullscreen mode: prompt-map is still installed
+    (mistty--send-string
+     mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049lPROMPT\\n'")
+    (mistty-send-command)
+    (mistty-wait-for-output :start (point-min) :regexp "^FS")
+    (should mistty-fullscreen)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Toggle to fullscreen map in fullscreen mode
+    (mistty-toggle-keymap)
+    (should (eq 'fullscreen-mode-map mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Toggle back to prompt map
+    (mistty-toggle-keymap)
+    (should (eq nil mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Leave fullscreen mode: prompt-map remains installed
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :start (point-min) :regexp "^PROMPT")
+    (should-not mistty-fullscreen)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))))
+
+(mistty-deftest mistty-test-default-keymap-fullscreen (:selected t :type all)
+  (let ((mistty-default-keymap 'fullscreen)
+        (mistty-prompt-map (make-sparse-keymap "prompt"))
+        (mistty-fullscreen-mode-map (make-sparse-keymap "fs"))
+        (events nil))
+    (define-key mistty-prompt-map
+                "t" (lambda () (interactive) (push 'prompt-t events)))
+    (define-key mistty-prompt-map
+                "p" (lambda () (interactive) (push 'prompt-p events)))
+    (define-key mistty-fullscreen-mode-map
+                "t" (lambda () (interactive) (push 'fs-t events)))
+    (define-key mistty-fullscreen-mode-map
+                "f" (lambda () (interactive) (push 'fs-f events)))
+    (mistty--update-secondary-mode)
+
+    ;; In prompt mode, fullscreen-mode-map is installed
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Toggle to prompt map in prompt mode
+    (mistty-toggle-keymap)
+    (should (eq 'prompt-map mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Toggle back to fullscreen map (clears override)
+    (mistty-toggle-keymap)
+    (should (eq nil mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Enter fullscreen mode: fullscreen-mode-map is installed
+    (mistty--send-string
+     mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049lPROMPT\\n'")
+    (mistty-send-command)
+    (mistty-wait-for-output :start (point-min) :regexp "^FS")
+    (should mistty-fullscreen)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Toggle to prompt map in fullscreen mode
+    (mistty-toggle-keymap)
+    (should (eq 'prompt-map mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p"))
+    (should (equal '(prompt-t prompt-p) (nreverse events)))
+    (should (eq #'self-insert-command (key-binding "f")))
+
+    ;; Reset to default with mistty-keymap-auto
+    (mistty-keymap-auto)
+    (should (eq nil mistty--secondary-mode-map-override))
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))
+
+    ;; Leave fullscreen mode: fullscreen-mode-map remains active
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :start (point-min) :regexp "^PROMPT")
+    (should-not mistty-fullscreen)
+
+    (setq events nil)
+    (execute-kbd-macro (kbd "t p f"))
+    (should (equal '(fs-t prompt-p fs-f) (nreverse events)))))
+
+(mistty-deftest mistty-test-default-keymap-customize (:type all)
+  (let ((orig mistty-default-keymap))
+    (unwind-protect
+        (progn
+          (should (eq 'prompt-map (mistty--secondary-mode-map)))
+          (customize-set-variable 'mistty-default-keymap 'fullscreen)
+          (should (eq 'fullscreen-mode-map (mistty--secondary-mode-map)))
+          (customize-set-variable 'mistty-default-keymap 'prompt)
+          (should (eq 'prompt-map (mistty--secondary-mode-map)))
+          (customize-set-variable 'mistty-default-keymap 'auto)
+          (should (eq 'prompt-map (mistty--secondary-mode-map))))
+      (customize-set-variable 'mistty-default-keymap orig))))
+
 (mistty-deftest mistty-test-secondary-mode (:type all)
   ;; prompt
   (should (eq 'prompt (mistty-secondary-mode)))

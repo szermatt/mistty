@@ -124,6 +124,34 @@ configuration option you need to a host to ~/.ssh/config."
                                     (const nil))))
 
 
+(declare-function mistty--update-secondary-mode "mistty")
+(defcustom mistty-default-keymap 'auto
+  "Keymap to install in the terminal area by default.
+
+Valid values are:
+
+- \\='auto: install `mistty-prompt-map' in prompt mode and
+  `mistty-fullscreen-mode-map' in fullscreen mode (the default).
+- \\='prompt: always install `mistty-prompt-map', in fullscreen mode as
+  well as in prompt mode.
+- \\='fullscreen: always install `mistty-fullscreen-mode-map', in
+  fullscreen mode as well as in prompt mode.
+
+Regardless of this option, you can still toggle between
+`mistty-prompt-map' and `mistty-fullscreen-mode-map' in a buffer using
+`mistty-toggle-keymap'."
+  :group 'mistty
+  :type '(choice
+          (const :tag "Auto (prompt in prompt mode, fullscreen in fullscreen mode)" auto)
+          (const :tag "Always prompt keymap" prompt)
+          (const :tag "Always fullscreen keymap" fullscreen))
+  :set (lambda (sym val)
+         (set-default sym val)
+         (dolist (buf (buffer-list))
+           (with-current-buffer buf
+             (when (derived-mode-p 'mistty-mode)
+               (mistty--update-secondary-mode))))))
+
 (defcustom mistty-exit-capture-keyboard-key "C-g"
   "Key that ends `mistty-capture-keyboard'.
 

@@ -608,6 +608,9 @@ Entries in this list define buttons whose ID is referenced from
 
 This is only valid for modes that have a non-nil :map tag.")
 
+(defvar-local mistty--last-secondary-mode 'dead
+  "Last value of `mistty-secondary-mode' reported to hooks.")
+
 (defun mistty--add-secondary-mode-menu (map)
   "Add menu items to MAP related to secondary mode and keymaps."
   ;; Note that items are defined in reverse order
@@ -1690,7 +1693,8 @@ Also updates prompt and point."
                            (mistty--prompt-start prompt))))
     ;; If a new prompt was detected, restrict sync region to
     ;; the beginning of that prompt.
-    (let ((update-secondary-mode nil))
+    (let ((update-secondary-mode nil)
+          (prompt-opened nil))
       (when (and (not (mistty--prompt-realized prompt))
                  (memq (mistty--prompt-source prompt) '(bracketed-paste osc133))
                  (null (mistty--prompt-end prompt))
@@ -1702,20 +1706,26 @@ Also updates prompt and point."
                     prompt-beg)
         (mistty--maybe-stop-keeping-markers)
         (mistty--set-sync-mark prompt-beg (mistty--prompt-start prompt))
+        ;; mistty--set-sync-mark might have changed prompt-beg; update.
+        (setq prompt-beg (marker-position mistty-sync-marker))
         (setf (mistty--prompt-realized prompt) t)
-        (setq update-secondary-mode t))
+        (setq update-secondary-mode t
+              prompt-opened t))
       (when (and (mistty--prompt-click-events prompt)
                  (null mistty--mouse-reporting-requested))
         (mistty--request-mouse-reporting 'click)
         (setq update-secondary-mode t))
 
       (when update-secondary-mode
-        (mistty--update-secondary-mode)))
+        (mistty--update-secondary-mode))
 
-    (when (mistty--prompt-realized prompt)
-      (mistty--mark-continue-prompts prompt prompt-beg)
-      (mistty--mark-right-prompt prompt-beg)
-      (mistty--mark-prompt-fields prompt prompt-beg)))
+      (when (mistty--prompt-realized prompt)
+        (mistty--mark-continue-prompts prompt prompt-beg)
+        (mistty--mark-right-prompt prompt-beg)
+        (mistty--mark-prompt-fields prompt prompt-beg))
+
+      (when prompt-opened
+        (mistty--run-hook-at prompt-beg 'mistty-prompt-opened-hook))))
 
   (let ((v (and (mistty--active-prompt)
                 (not (mistty--can-click-to-move-p))
@@ -1837,16 +1847,30 @@ to figure out a good time to call
     (mistty-log "mistty-mode EV: %S" ev)
     (pcase ev
       (`(command-finished ,status ,scrolline)
-       (let ((pos (mistty--find-scrolline scrolline)))
-         (run-hook-wrapped
-          'mistty-command-finished-hook
-          (lambda (func)
-            (prog1 nil
-              (save-excursion
-                (when pos (goto-char pos))
-                (mistty-with-errors-logged "mistty-command-finished-hook"
-                  (funcall func status))))))))
+       (mistty--run-hook-at (mistty--find-scrolline scrolline)
+                            'mistty-command-finished-hook
+                            status))
       (_ (mistty-log "Unknown event: %S" ev)))))
+
+(defun mistty--run-hook-at (pos hook &rest args)
+  "Run HOOK with ARGS, with point at POS if non-nil.
+
+Errors are logged and ignored so that all functions in HOOK are called.
+Point is preserved around each hook function."
+  (run-hook-wrapped
+   hook
+   (lambda (func)
+     (prog1 nil
+       (save-excursion
+         (when pos (goto-char pos))
+         (mistty-with-errors-logged (symbol-name hook)
+           (apply func args)))))))
+
+(defun mistty--run-hook (hook &rest args)
+  "Run HOOK with ARGS, logging and ignoring errors.
+
+Point is preserved around each hook function."
+  (apply #'mistty--run-hook-at nil hook args))
 
 (defun mistty--run-hook-ignoring-errors (func)
   "Run FUNC with ARGS ignoring any errors.
@@ -1983,14 +2007,17 @@ SCROLLINE is a scrolline that's currently visible on the terminal."
       (mistty--maybe-stop-keeping-markers)
       (mistty--update-secondary-mode)))
 
-    (mistty--process-archived-prompts sync-pos)
-    (let ((old-marker-position (marker-position mistty-sync-marker)))
+    (let ((closed-prompts (mistty--process-archived-prompts sync-pos))
+          (old-marker-position (marker-position mistty-sync-marker)))
       (move-marker mistty-sync-marker sync-pos)
       (when (< old-marker-position sync-pos)
         (mistty--prepare-for-scrollback
-         old-marker-position mistty--scrolline-home-num mistty-sync-marker)))
-    (setq mistty--scrolline-home-num scrolline)
-    (move-overlay mistty--sync-ov mistty-sync-marker (point-max))))
+         old-marker-position mistty--scrolline-home-num mistty-sync-marker))
+      (setq mistty--scrolline-home-num scrolline)
+      (move-overlay mistty--sync-ov mistty-sync-marker (point-max))
+      (dolist (prompt closed-prompts)
+        (mistty--run-hook 'mistty-command-started-hook
+                          (mistty--prompt-cmdline prompt))))))
 
 (defun mistty--process-archived-prompts (limit-pos)
   "Remove any archived prompt above END and mark their regions.
@@ -2001,15 +2028,21 @@ This function cleans up the prompt archives, removing prompts above END.
 
 It also marks the prompt region with the text property
 \\=`mistty-input-id so they can be detected by functions like
-`mistty-next-output'."
+`mistty-next-output'.
+
+Returns the list of closed realized prompts, in chronological order."
   (let ((limit (mistty--scrolline-at limit-pos))
         (inhibit-modification-hooks t)
-        (inhibit-read-only t))
+        (inhibit-read-only t)
+        (closed-prompts nil)
+        archive)
     (when-let* ((prompt (mistty--get-prompt mistty--prompt-cell)))
       (when (and (mistty--prompt-end prompt)
                  (<= (mistty--prompt-end prompt) limit))
         (mistty--set-prompt mistty--prompt-cell nil)))
-    (dolist (prompt (mistty--prompt-cell-archive mistty--prompt-cell))
+    (setq archive (nreverse (mistty--prompt-cell-archive mistty--prompt-cell)))
+    (setf (mistty--prompt-cell-archive mistty--prompt-cell) nil)
+    (dolist (prompt archive)
       (when (mistty--prompt-realized prompt)
         (when-let* ((prompt-beg (mistty--find-scrolline
                                  (mistty--prompt-start prompt)))
@@ -2040,8 +2073,9 @@ It also marks the prompt region with the text property
             (when-let* ((cmdline (mistty--prompt-cmdline prompt)))
               (put-text-property
                prompt-beg prompt-end
-               'mistty-cmdline cmdline))))))
-    (setf (mistty--prompt-cell-archive mistty--prompt-cell) nil)))
+               'mistty-cmdline cmdline))
+            (push prompt closed-prompts)))))
+    (nreverse closed-prompts)))
 
 (defun mistty--prepare-for-scrollback (beg scrolline end)
   "Transition a region from the terminal to the scrollback zone.
@@ -3768,7 +3802,9 @@ can later be created with `mistty--realize-possible-prompt'."
                 (mistty--prompt-start prompt)
                 (marker-position mistty-sync-marker))
 
-    (mistty--update-secondary-mode)))
+    (mistty--update-secondary-mode)
+    (mistty--run-hook-at (marker-position mistty-sync-marker)
+                         'mistty-prompt-opened-hook)))
 
 (defun mistty--prompt-contains-pos (prompt pos)
   "Return non-nil if POS is inside PROMPT."
@@ -4272,7 +4308,11 @@ mode."
   (mistty--check-major-mode)
   (mistty-log "Update secondary mode")
   (mistty--update-secondary-mode-map)
-  (mistty--update-mode-lines))
+  (mistty--update-mode-lines)
+  (let ((mode (mistty-secondary-mode)))
+    (unless (eq mode mistty--last-secondary-mode)
+      (setq mistty--last-secondary-mode mode)
+      (mistty--run-hook 'mistty-secondary-mode-changed-hook mode))))
 
 (defun mistty--secondary-mode-map ()
   "Return the secondary mode map.

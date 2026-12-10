@@ -897,6 +897,24 @@ for the user to kill."
   :group 'mistty
   :type 'boolean)
 
+(defcustom mistty-prompt-opened-hook nil
+  "Hook run when a new prompt is detected.
+
+This hook is called with the MisTTY buffer as current buffer and with
+point at the beginning of the prompt. Note that the prompt might still
+be empty at the time this hook is called."
+  :group 'mistty
+  :type 'hook)
+
+(defcustom mistty-command-started-hook nil
+  "Hook run when a prompt is closed and a command starts.
+
+This hook is called with the MisTTY buffer as current buffer. It takes
+one argument, CMDLINE, which is either nil or the command string sent by
+the shell via OSC 133 (through cmdline_url)."
+  :group 'mistty
+  :type 'hook)
+
 (declare-function mistty-notify-command-finished "mistty")
 (defcustom mistty-command-finished-hook (when (eval-when-compile (>= emacs-major-version 30))
                                           (list #'mistty-notify-command-finished))
@@ -912,6 +930,15 @@ that is, at the end of the output (if there is any).
 details about the command.
 
 Note that there might already be a prompt open afterwards."
+  :group 'mistty
+  :type 'hook)
+
+(defcustom mistty-secondary-mode-changed-hook nil
+  "Hook run when the MisTTY secondary mode changes.
+
+This hook is called with the MisTTY buffer as current buffer. It takes
+one argument, the new secondary mode. See `mistty-secondary-mode' for
+the list of possible values."
   :group 'mistty
   :type 'hook)
 

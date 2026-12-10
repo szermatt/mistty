@@ -9987,3 +9987,202 @@ preexec_functions+=(osc133_preexec)
     (setq events (nreverse events))
     (should-not (member '(intermediate . t) events))
     (should (member '(intermediate . nil) events))))
+
+(mistty-deftest mistty-test-prompt-opened-hook (:type all)
+  (let ((called nil)
+        (second-hook-called nil)
+        (mistty-buf (current-buffer)))
+    (add-hook 'mistty-prompt-opened-hook
+              (lambda ()
+                (should (eq (current-buffer) mistty-buf))
+                (should (eq 'prompt (mistty-secondary-mode)))
+                (should (equal (point) (marker-position mistty-sync-marker)))
+                (push (mistty--scrolline-at-point) called)
+                (goto-char (point-min))
+                t)
+              nil t)
+    (add-hook 'mistty-prompt-opened-hook
+              (lambda ()
+                (should (equal (point) (marker-position mistty-sync-marker)))
+                (push (mistty--scrolline-at-point) second-hook-called))
+              nil t)
+
+    (mistty-send-text "echo hello")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(2) (nreverse called)))
+    (should (equal '(2) (nreverse second-hook-called)))
+    (should (equal (point) (mistty-cursor)))
+
+    (setq called nil
+          second-hook-called nil)
+    (mistty-send-text "echo world")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(4) (nreverse called)))
+    (should (equal '(4) (nreverse second-hook-called)))
+    (should (equal (point) (mistty-cursor)))))
+
+(mistty-deftest mistty-test-prompt-opened-hook-regexp (:type all)
+  (let ((called nil)
+        (mistty-buf (current-buffer)))
+    (mistty-send-text
+     "printf 'say %s>> ' something; read something; echo something: $something")
+    (mistty-send-command)
+    (mistty-wait-for-output :str "say something")
+
+    (add-hook 'mistty-prompt-opened-hook
+              (lambda ()
+                (should (eq (current-buffer) mistty-buf))
+                (should (eq 'prompt (mistty-secondary-mode)))
+                (push (buffer-substring-no-properties
+                       (point) (line-end-position))
+                      called))
+              nil t)
+
+    (mistty-run-command (insert "foo"))
+    (should (equal '("say something>> foo") (nreverse called)))))
+
+(mistty-deftest mistty-test-command-started-hook (:type all)
+  (let ((called nil)
+        (second-hook-called nil)
+        (mistty-buf (current-buffer)))
+    (add-hook 'mistty-command-started-hook
+              (lambda (cmdline)
+                (should (eq (current-buffer) mistty-buf))
+                (push cmdline called)
+                t)
+              nil t)
+    (add-hook 'mistty-command-started-hook
+              (lambda (cmdline)
+                (push cmdline second-hook-called))
+              nil t)
+
+    (mistty-send-text "echo hello")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(nil) (nreverse called)))
+    (should (equal '(nil) (nreverse second-hook-called)))
+
+    (setq called nil
+          second-hook-called nil)
+    (mistty-send-text "echo world")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(nil) (nreverse called)))
+    (should (equal '(nil) (nreverse second-hook-called)))))
+
+(defconst mistty-test-zsh-osc133-c-cmdline "
+setopt no_prompt_sp
+setopt no_prompt_cr
+
+osc133_cmdline_url=''
+function osc133_precmd() {
+      printf '\\033]133;A\\007'
+}
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() {
+      if [ -n \"$osc133_cmdline_url\" ]; then
+            printf '\\033]133;C;cmdline_url=%s\\007' \"$osc133_cmdline_url\"
+      else
+            printf '\\033]133;C\\007'
+      fi
+}
+preexec_functions+=(osc133_preexec)
+")
+
+(mistty-deftest mistty-test-command-started-hook-osc133-cmdline
+    (:type alacritty :shell ((zsh mistty-test-zsh-osc133-c-cmdline)))
+  (let ((called nil)
+        (mistty-buf (current-buffer)))
+    (add-hook 'mistty-command-started-hook
+              (lambda (cmdline)
+                (should (eq (current-buffer) mistty-buf))
+                (push cmdline called))
+              nil t)
+
+    (mistty-send-text "osc133_cmdline_url='echo%20%22hello%20%E4%B8%96%E7%95%8C%22'")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(nil) (nreverse called)))
+
+    (setq called nil)
+    (mistty-send-text "echo ignored")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '("echo \"hello 世界\"") (nreverse called)))
+
+    (setq called nil)
+    (mistty-send-text "osc133_cmdline_url=''")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '("echo \"hello 世界\"") (nreverse called)))
+
+    (setq called nil)
+    (mistty-send-text "echo plain")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '(nil) (nreverse called)))))
+
+(mistty-deftest mistty-test-secondary-mode-changed-hook (:type all)
+  (let ((called nil)
+        (second-hook-called nil)
+        (mistty-buf (current-buffer)))
+    (should (eq 'prompt (mistty-secondary-mode)))
+    (add-hook 'mistty-secondary-mode-changed-hook
+              (lambda (mode)
+                (should (eq (current-buffer) mistty-buf))
+                (should (eq mode (mistty-secondary-mode)))
+                (push mode called)
+                t)
+              nil t)
+    (add-hook 'mistty-secondary-mode-changed-hook
+              (lambda (mode)
+                (push mode second-hook-called))
+              nil t)
+
+    ;; Unchanged mode does not trigger hook.
+    (mistty--update-secondary-mode)
+    (should (equal nil called))
+    (should (equal nil second-hook-called))
+
+    ;; off -> prompt
+    (mistty-report-long-running-command 'test t)
+    (should (equal '(off) (nreverse called)))
+    (should (equal '(off) (nreverse second-hook-called)))
+    (setq called nil
+          second-hook-called nil)
+    (mistty-report-long-running-command 'test nil)
+    (should (equal '(prompt) (nreverse called)))
+    (should (equal '(prompt) (nreverse second-hook-called)))
+
+    ;; special-prompt -> prompt
+    (setq called nil)
+    (mistty-send-key 1 (kbd "C-r"))
+    (mistty-wait-for-output :str "reverse-i-search" :start mistty-sync-marker)
+    (should (equal '(special-prompt) (nreverse called)))
+    (setq called nil)
+    (mistty-send-key 1 (kbd "ESC"))
+    (mistty-wait-for-output :str "$ " :cursor-at-end t :start mistty-sync-marker)
+    (should (equal '(prompt) (nreverse called)))
+
+    ;; running -> prompt
+    (setq called nil)
+    (mistty--send-string mistty-proc "read -p 'WAIT'\n")
+    (mistty-wait-for-output :str "WAIT" :start mistty-sync-marker)
+    (should (equal '(running) (nreverse called)))
+    (setq called nil)
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :test (lambda () (eq 'prompt (mistty-secondary-mode))))
+    (should (equal '(prompt) (nreverse called)))
+
+    ;; full -> prompt
+    (setq called nil)
+    (mistty--send-string
+     mistty-proc "printf '\\e[?1049h'; read -p 'FS'; printf '\\e[?1049l'\n")
+    (mistty-wait-for-output :start (point-min) :regexp "^FS")
+    (should (eq 'full (car called)))
+    (setq called nil)
+    (mistty--send-string mistty-proc "\n")
+    (mistty-wait-for-output :test (lambda () (eq 'prompt (mistty-secondary-mode))))
+    (should (eq 'prompt (car called)))
+
+    ;; dead
+    (setq called nil)
+    (mistty-send-text "exit")
+    (mistty-send-command)
+    (mistty-wait-for-output :test (lambda () (null mistty-proc)))
+    (should (eq 'dead (car called)))))

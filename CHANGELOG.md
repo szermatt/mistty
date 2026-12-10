@@ -14,6 +14,8 @@ This release adds support for replaying changes outside of prompts. Replay is li
 - Support limited editing (inserts and single-line deletes at cursor) in fullscreen and non-prompt modes ([`68ea7e8`](https://github.com/szermatt/mistty/commit/68ea7e8), [`6a7f759`](https://github.com/szermatt/mistty/commit/6a7f759))
 - Add `mistty-cursor-mode` (disabled by default) to display the terminal cursor position as a box overlay (or color change on TTY), tracking terminal cursor visibility ([`be0ec1d`](https://github.com/szermatt/mistty/commit/be0ec1d), [`953bcd8`](https://github.com/szermatt/mistty/commit/953bcd8), [`6759517`](https://github.com/szermatt/mistty/commit/6759517), [`42a215c`](https://github.com/szermatt/mistty/commit/42a215c))
 - Add `mistty-secondary-mode`, `mistty-add-user-map`, and `mistty-remove-user-map` for packages integrating with MisTTY ([`e86f76f`](https://github.com/szermatt/mistty/commit/e86f76f), [`53e5b96`](https://github.com/szermatt/mistty/commit/53e5b96))
+- Add `mistty-prompt-opened-hook`, `mistty-command-started-hook`, and `mistty-secondary-mode-changed-hook` hooks ([`6b104de`](https://github.com/szermatt/mistty/commit/6b104de))
+- Add `mistty-default-keymap` customization option to choose which keymap (`'auto`, `'prompt`, or `'fullscreen`) is installed in the terminal zone by default ([`70f2046`](https://github.com/szermatt/mistty/commit/70f2046))
 - Add optional `direct` argument to `mistty-send-string` to signal `mistty-error-busy` instead of falling back to inserting into the buffer ([`1c88ec2`](https://github.com/szermatt/mistty/commit/1c88ec2))
 
 ### Fixed

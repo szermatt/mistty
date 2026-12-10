@@ -616,6 +616,9 @@ and setting @cite{mistty-tag-theme to `’nerd-icons}.
 @end quotation
 @end cartouche
 
+@geindex command; mistty-toggle-keymap
+@geindex variable; mistty-default-keymap
+
 In either of these modes, you can type @code{C-c C-k} or run @cite{M-x mistty-toggle-keymap} to switch between the @cite{mistty-prompt-map} and
 @cite{mistty-fullscreen-mode-map}. This way you can use normal Emacs
 shortcuts while in fullscreen mode or send key sequences directly to
@@ -624,6 +627,29 @@ the terminal while in prompt mode.
 As you switch between these maps, you’ll notice, that the little
 keyboard sign, @code{⌨} appears and disappears from the mode-line. @code{⌨}
 indicates that @cite{mistty-fullscreen-mode-map} is active.
+
+To change which keymap is installed by default, customize
+@cite{mistty-default-keymap} with @cite{M-x customize-option mistty-default-keymap}:
+
+
+@itemize -
+
+@item 
+@code{'auto} (the default): install @cite{mistty-prompt-map} in prompt mode
+and @cite{mistty-fullscreen-mode-map} in fullscreen mode.
+
+@item 
+@code{'prompt}: always install @cite{mistty-prompt-map}, in fullscreen mode
+as well as in prompt mode.
+
+@item 
+@code{'fullscreen}: always install @cite{mistty-fullscreen-mode-map}, in
+fullscreen mode as well as in prompt mode.
+@end itemize
+
+Regardless of the value of @cite{mistty-default-keymap}, you can still use
+@code{C-c C-k} (@cite{mistty-toggle-keymap}) to toggle between
+@cite{mistty-prompt-map} and @cite{mistty-fullscreen-mode-map}.
 
 @geindex command; mistty-keyboard-capture
 @geindex variable; mistty-exit-keyboard-capture-key
@@ -653,13 +679,13 @@ fullscreen mode: inserts and single-line deletes at the cursor
 position are replayed to the terminal, while other edits are reverted.
 
 When, in prompt mode, MisTTY detects a special shell prompt, such as
-i-search or reverse-i-search, the mode line switches to @code{misTTY ←↑↓→}.
-This tells you that editing is limited to inserts and single-line
-deletes at the cursor position, such as @cite{yank} or @cite{backward-kill-word},
-and that the arrow keys are sent to the terminal. This is configured
-using @cite{M-x configure-option mistty-special-prompt-regexps} and the
-keybinding is defined in @cite{mistty-special-prompt-map}. This is
-described in @ref{11,,Backward Search}.
+i-search or reverse-i-search, the mode line switches to @code{misTTY
+←↑↓→}. This tells you that editing is limited to inserts and
+single-line deletes at the cursor position, such as @cite{yank},
+@cite{backward-kill-word} or @cite{completion-at-point}, and that the arrow keys
+are sent to the terminal. This is configured using @cite{M-x configure-option mistty-special-prompt-regexps} and the keybinding is
+defined in @cite{mistty-special-prompt-map}. This is described in
+@ref{11,,Backward Search}.
 
 When, in prompt mode, MisTTY detects an Emacs command that multiple
 commands to execute, the mode-line switches to @code{misTTY …} to signal

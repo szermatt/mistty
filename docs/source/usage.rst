@@ -378,6 +378,10 @@ as `yank` or `backward-kill-word`).
    and setting `mistty-tag-theme to `'nerd-icons`.
 
 
+.. index::
+   pair: command; mistty-toggle-keymap
+   pair: variable; mistty-default-keymap
+
 In either of these modes, you can type :kbd:`C-c C-k` or run `M-x
 mistty-toggle-keymap` to switch between the `mistty-prompt-map` and
 `mistty-fullscreen-mode-map`. This way you can use normal Emacs
@@ -387,6 +391,21 @@ the terminal while in prompt mode.
 As you switch between these maps, you'll notice, that the little
 keyboard sign, ``⌨`` appears and disappears from the mode-line. ``⌨``
 indicates that `mistty-fullscreen-mode-map` is active.
+
+To change which keymap is installed by default, customize
+`mistty-default-keymap` with `M-x customize-option
+mistty-default-keymap`:
+
+- ``'auto`` (the default): install `mistty-prompt-map` in prompt mode
+  and `mistty-fullscreen-mode-map` in fullscreen mode.
+- ``'prompt``: always install `mistty-prompt-map`, in fullscreen mode
+  as well as in prompt mode.
+- ``'fullscreen``: always install `mistty-fullscreen-mode-map`, in
+  fullscreen mode as well as in prompt mode.
+
+Regardless of the value of `mistty-default-keymap`, you can still use
+:kbd:`C-c C-k` (`mistty-toggle-keymap`) to toggle between
+`mistty-prompt-map` and `mistty-fullscreen-mode-map`.
 
 .. index::
    pair: command; mistty-keyboard-capture

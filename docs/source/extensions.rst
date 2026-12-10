@@ -105,6 +105,35 @@ In this mode, :code:`mistty-fullscreen` is nil and Emacs commands
 can modify the terminal zone and MisTTY will attempt to send the
 changes to terminal application.
 
+mistty-prompt-opened-hook
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. index::
+   pair: variable; mistty-prompt-opened-hook
+   pair: hook; mistty-prompt-opened-hook
+
+:code:`mistty-prompt-opened-hook` is a normal hook run when a new
+prompt is detected.
+
+The hook is called with the MisTTY buffer as the current buffer and
+with point at the beginning of the prompt. Note that the prompt might
+still be empty at the time this hook is called.
+
+mistty-command-started-hook
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. index::
+   pair: variable; mistty-command-started-hook
+   pair: hook; mistty-command-started-hook
+
+:code:`mistty-command-started-hook` is run when a prompt is closed and
+a command starts.
+
+The hook is called with the MisTTY buffer as the current buffer. The
+hook functions receive one argument, :code:`CMDLINE`, which is either
+:code:`nil` or the command string sent by the shell via OSC 133
+(through :code:`cmdline_url`).
+
 mistty-command-finished-hook
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -129,6 +158,22 @@ You can inspect details of the command using
 On Emacs 30 and later, this hook contains
 :code:`mistty-notify-command-finished` by default, which sends desktop
 notifications when commands complete (see :ref:`OSC 133 <osc133>`).
+
+mistty-secondary-mode-changed-hook
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. index::
+   pair: variable; mistty-secondary-mode-changed-hook
+   pair: hook; mistty-secondary-mode-changed-hook
+
+:code:`mistty-secondary-mode-changed-hook` is run whenever the MisTTY
+buffer's secondary mode changes.
+
+The hook is called with the MisTTY buffer as the current buffer. The
+hook functions receive one argument: the new secondary mode, as
+returned by :code:`mistty-secondary-mode` (:code:`dead`,
+:code:`prompt`, :code:`special-prompt`, :code:`off`, :code:`running`,
+or :code:`full`).
 
 .. _ext_osc:
 

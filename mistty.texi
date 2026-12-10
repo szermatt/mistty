@@ -2155,7 +2155,10 @@ if you configured IPython to not output any continue prompt.
 * mistty-after-process-end-hook:: 
 * mistty-entered-fullscreen-hook:: 
 * mistty-left-fullscreen-hook:: 
+* mistty-prompt-opened-hook:: 
+* mistty-command-started-hook:: 
 * mistty-command-finished-hook:: 
+* mistty-secondary-mode-changed-hook:: 
 
 @end menu
 
@@ -2256,7 +2259,7 @@ within a MisTTY buffer just after switching to fullscreen mode.
 In this mode, @code{mistty-fullscreen} is non-nil and Emacs commands
 cannot modify the terminal zone.
 
-@node mistty-left-fullscreen-hook,mistty-command-finished-hook,mistty-entered-fullscreen-hook,Hooks
+@node mistty-left-fullscreen-hook,mistty-prompt-opened-hook,mistty-entered-fullscreen-hook,Hooks
 @anchor{extensions mistty-left-fullscreen-hook}@anchor{5d}
 @subsubsection mistty-left-fullscreen-hook
 
@@ -2268,8 +2271,39 @@ In this mode, @code{mistty-fullscreen} is nil and Emacs commands
 can modify the terminal zone and MisTTY will attempt to send the
 changes to terminal application.
 
-@node mistty-command-finished-hook,,mistty-left-fullscreen-hook,Hooks
-@anchor{extensions mistty-command-finished-hook}@anchor{5e}
+@node mistty-prompt-opened-hook,mistty-command-started-hook,mistty-left-fullscreen-hook,Hooks
+@anchor{extensions mistty-prompt-opened-hook}@anchor{5e}
+@subsubsection mistty-prompt-opened-hook
+
+
+@geindex variable; mistty-prompt-opened-hook
+@geindex hook; mistty-prompt-opened-hook
+
+@code{mistty-prompt-opened-hook} is a normal hook run when a new
+prompt is detected.
+
+The hook is called with the MisTTY buffer as the current buffer and
+with point at the beginning of the prompt. Note that the prompt might
+still be empty at the time this hook is called.
+
+@node mistty-command-started-hook,mistty-command-finished-hook,mistty-prompt-opened-hook,Hooks
+@anchor{extensions mistty-command-started-hook}@anchor{5f}
+@subsubsection mistty-command-started-hook
+
+
+@geindex variable; mistty-command-started-hook
+@geindex hook; mistty-command-started-hook
+
+@code{mistty-command-started-hook} is run when a prompt is closed and
+a command starts.
+
+The hook is called with the MisTTY buffer as the current buffer. The
+hook functions receive one argument, @code{CMDLINE}, which is either
+@code{nil} or the command string sent by the shell via OSC 133
+(through @code{cmdline_url}).
+
+@node mistty-command-finished-hook,mistty-secondary-mode-changed-hook,mistty-command-started-hook,Hooks
+@anchor{extensions mistty-command-finished-hook}@anchor{60}
 @subsubsection mistty-command-finished-hook
 
 
@@ -2294,8 +2328,25 @@ On Emacs 30 and later, this hook contains
 @code{mistty-notify-command-finished} by default, which sends desktop
 notifications when commands complete (see @ref{35,,OSC 133}).
 
+@node mistty-secondary-mode-changed-hook,,mistty-command-finished-hook,Hooks
+@anchor{extensions mistty-secondary-mode-changed-hook}@anchor{61}
+@subsubsection mistty-secondary-mode-changed-hook
+
+
+@geindex variable; mistty-secondary-mode-changed-hook
+@geindex hook; mistty-secondary-mode-changed-hook
+
+@code{mistty-secondary-mode-changed-hook} is run whenever the MisTTY
+buffer’s secondary mode changes.
+
+The hook is called with the MisTTY buffer as the current buffer. The
+hook functions receive one argument: the new secondary mode, as
+returned by @code{mistty-secondary-mode} (@code{dead},
+@code{prompt}, @code{special-prompt}, @code{off}, @code{running},
+or @code{full}).
+
 @node OSC Sequences,Writing Your Own Commands,Hooks,Extending MisTTY
-@anchor{extensions ext-osc}@anchor{37}@anchor{extensions osc-sequences}@anchor{5f}
+@anchor{extensions ext-osc}@anchor{37}@anchor{extensions osc-sequences}@anchor{62}
 @subsection OSC Sequences
 
 
@@ -2337,7 +2388,7 @@ same argument.
 @end itemize
 
 @node Writing Your Own Commands,Terminal Keymap,OSC Sequences,Extending MisTTY
-@anchor{extensions custom-commands}@anchor{60}@anchor{extensions writing-your-own-commands}@anchor{61}
+@anchor{extensions custom-commands}@anchor{63}@anchor{extensions writing-your-own-commands}@anchor{64}
 @subsection Writing Your Own Commands
 
 
@@ -2473,7 +2524,7 @@ focused Emacs frame.
 @end table
 
 @node Terminal Keymap,Auto-complete,Writing Your Own Commands,Extending MisTTY
-@anchor{extensions term-keymap}@anchor{62}@anchor{extensions terminal-keymap}@anchor{63}
+@anchor{extensions term-keymap}@anchor{65}@anchor{extensions terminal-keymap}@anchor{66}
 @subsection Terminal Keymap
 
 
@@ -2532,7 +2583,7 @@ that simulates rxvt, you might do:
 distribution; it’s only available on github@footnote{https://github.com/szermatt/mistty/tree/master/extras}.
 
 @node Auto-complete,Long-running commands,Terminal Keymap,Extending MisTTY
-@anchor{extensions auto-complete}@anchor{64}@anchor{extensions autocomplete}@anchor{27}
+@anchor{extensions auto-complete}@anchor{67}@anchor{extensions autocomplete}@anchor{27}
 @subsection Auto-complete
 
 
@@ -2556,7 +2607,7 @@ should be possible to build a custom bridge between this hook and the
 auto-completion package.
 
 @node Long-running commands,,Auto-complete,Extending MisTTY
-@anchor{extensions long-running-commands}@anchor{65}@anchor{extensions lrc}@anchor{2a}
+@anchor{extensions long-running-commands}@anchor{68}@anchor{extensions lrc}@anchor{2a}
 @subsection Long-running commands
 
 
@@ -2643,7 +2694,7 @@ Here’s an example of code that would detect
 @end example
 
 @node FAQ,Contributing,Extending MisTTY,Contents
-@anchor{faq doc}@anchor{66}@anchor{faq faq}@anchor{67}
+@anchor{faq doc}@anchor{69}@anchor{faq faq}@anchor{6a}
 @section FAQ
 
 
@@ -2922,7 +2973,7 @@ For details, see  @ref{46,,Autopair in Fish} or @ref{50,,Autopair in Zsh}
 @end quotation
 
 @node Contributing,,FAQ,Contents
-@anchor{contrib doc}@anchor{68}@anchor{contrib contributing}@anchor{69}
+@anchor{contrib doc}@anchor{6b}@anchor{contrib contributing}@anchor{6c}
 @section Contributing
 
 
@@ -2936,7 +2987,7 @@ For details, see  @ref{46,,Autopair in Fish} or @ref{50,,Autopair in Zsh}
 @end menu
 
 @node Reporting issues,Suggesting features,,Contributing
-@anchor{contrib reporting}@anchor{3}@anchor{contrib reporting-issues}@anchor{6a}
+@anchor{contrib reporting}@anchor{3}@anchor{contrib reporting-issues}@anchor{6d}
 @subsection Reporting issues
 
 
@@ -3020,7 +3071,7 @@ anything private, and include it into the issue.
 @end itemize
 
 @node Suggesting features,Asking questions,Reporting issues,Contributing
-@anchor{contrib discussion}@anchor{6b}@anchor{contrib suggesting-features}@anchor{6c}
+@anchor{contrib discussion}@anchor{6e}@anchor{contrib suggesting-features}@anchor{6f}
 @subsection Suggesting features
 
 
@@ -3028,14 +3079,14 @@ Please create a new discussion@footnote{https://github.com/szermatt/mistty/discu
 feature suggestions to the Issue Tracker@footnote{https://github.com/szermatt/mistty/issues}.
 
 @node Asking questions,Code contributions,Suggesting features,Contributing
-@anchor{contrib asking-questions}@anchor{6d}
+@anchor{contrib asking-questions}@anchor{70}
 @subsection Asking questions
 
 
 Start a new discussion@footnote{https://github.com/szermatt/mistty/discussions} with your question in the General category.
 
 @node Code contributions,Documentation contributions,Asking questions,Contributing
-@anchor{contrib code-contributions}@anchor{6e}
+@anchor{contrib code-contributions}@anchor{71}
 @subsection Code contributions
 
 
@@ -3058,7 +3109,7 @@ fixes with “fix: “, refactorings with “refactor: ” and tests with
 “test: “.
 
 @node Documentation contributions,,Code contributions,Contributing
-@anchor{contrib documentation-contributions}@anchor{6f}@anchor{contrib eldev}@anchor{70}
+@anchor{contrib documentation-contributions}@anchor{72}@anchor{contrib eldev}@anchor{73}
 @subsection Documentation contributions
 
 

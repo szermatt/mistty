@@ -2081,7 +2081,7 @@ Returns the list of closed realized prompts, in chronological order."
   "Transition a region from the terminal to the scrollback zone.
 
 This function modifies the region from BEG to END as appropriate
-for a scrollback area that's not going to be refreshed from the
+for a scrollback zone that's not going to be refreshed from the
 terminal anymore.
 
 SCROLLINE is the scrolline at BEG.
@@ -3159,7 +3159,7 @@ post-command hook."
          (current-buffer))))
 
 (defun mistty--pickup-changes ()
-  "Pick up changes made to the terminal area to replay them.
+  "Pick up changes made to the terminal zone to replay them.
 
 Not every change is replayable. This function discards unreplayable
 changes.
@@ -3682,19 +3682,19 @@ or by :menu, in `mistty--mode-line-button-alist'."
   'mistty-toggle-buffers 'mistty-toggle "2.0.2snapshot")
 
 (defun mistty-toggle ()
-  "Toggle between the cursor position, scrollback and terminal areas."
+  "Toggle between the cursor position, scrollback and terminal zones."
   (interactive)
   (mistty--check-major-mode)
   (cond
-   ;; go to scrollback area
+   ;; go to scrollback zone
    ((= (point) (mistty-cursor))
     (when (<= mistty-sync-marker (point-min))
-      (user-error "No accessible scrollback area yet"))
+      (user-error "No accessible scrollback zone yet"))
     (goto-char (mistty--bol mistty-sync-marker 0))
     (when (eq (current-buffer) (window-buffer (selected-window)))
       (recenter)))
 
-   ;; go to terminal area or to cursor
+   ;; go to terminal zone or to cursor
    (t
     (goto-char (mistty-cursor))
     (mistty--maybe-scroll-windows))))
@@ -4346,7 +4346,7 @@ SECONDARY-MODE is the current secondary mode, or nil to query
              '(prompt special-prompt running full))))
 
 (defun mistty--update-secondary-mode-map ()
-  "Install the appropriate keymap in the terminal area.
+  "Install the appropriate keymap in the terminal zone.
 
 The keymap that is installed depends on the secondary mode and secondary
 mode map override."
@@ -4428,7 +4428,7 @@ This is equivalent to calling `mistty-toggle-keymap' with an argument
   (mistty-toggle-keymap 'auto))
 
 (defun mistty-toggle-keymap (&optional map)
-  "Toggle terminal area keymap between prompt and fullscreen.
+  "Toggle terminal zone keymap between prompt and fullscreen.
 
 When called interactively, this command toggles
 `mistty-fullscreen-mode-map' on or off.

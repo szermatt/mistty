@@ -353,7 +353,7 @@ directly to the terminal. This is defined in `mistty-prompt-map`.
 
 If you start a command that takes over the whole screen, such as
 `less` or `vi`, the mode line switches to ``misTTY [_] ⌨``. This tells
-you that the terminal is in the fullscreen state. The terminal area
+you that the terminal is in the fullscreen state. The terminal zone
 functions just like a normal terminal and most key sequences - by
 default, all but the ones starting with `C-c` and `C-x`, plus `M-x` -
 are sent directly to the terminal application. This is defined in
@@ -380,7 +380,7 @@ as `yank` or `backward-kill-word`).
 
 .. index::
    pair: command; mistty-toggle-keymap
-   pair: variable; mistty-default-keymap
+   pair: variable; mistty-terminal-zone-keymap
 
 In either of these modes, you can type :kbd:`C-c C-k` or run `M-x
 mistty-toggle-keymap` to switch between the `mistty-prompt-map` and
@@ -393,8 +393,8 @@ keyboard sign, ``⌨`` appears and disappears from the mode-line. ``⌨``
 indicates that `mistty-fullscreen-mode-map` is active.
 
 To change which keymap is installed by default, customize
-`mistty-default-keymap` with `M-x customize-option
-mistty-default-keymap`:
+`mistty-terminal-zone-keymap` with `M-x customize-option
+mistty-terminal-zone-keymap`:
 
 - ``'auto`` (the default): install `mistty-prompt-map` in prompt mode
   and `mistty-fullscreen-mode-map` in fullscreen mode.
@@ -403,7 +403,7 @@ mistty-default-keymap`:
 - ``'fullscreen``: always install `mistty-fullscreen-mode-map`, in
   fullscreen mode as well as in prompt mode.
 
-Regardless of the value of `mistty-default-keymap`, you can still use
+Regardless of the value of `mistty-terminal-zone-keymap`, you can still use
 :kbd:`C-c C-k` (`mistty-toggle-keymap`) to toggle between
 `mistty-prompt-map` and `mistty-fullscreen-mode-map`.
 
@@ -560,7 +560,7 @@ Navigating the scrollback zone
 .. index:: pair: command; mistty-toggle
 
 :kbd:`C-c C-j` jumps between the terminal and scrollback zone. If the
-point is in the terminal area, but not at cursor, the point is
+point is in the terminal zone, but not at cursor, the point is
 moved to the cursor.
 
 .. index:: pair: command; mistty-end-of-line-goto-cursor

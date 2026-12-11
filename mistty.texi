@@ -589,7 +589,7 @@ directly to the terminal. This is defined in @cite{mistty-prompt-map}.
 
 If you start a command that takes over the whole screen, such as
 @cite{less} or @cite{vi}, the mode line switches to @code{misTTY [_] ⌨}. This tells
-you that the terminal is in the fullscreen state. The terminal area
+you that the terminal is in the fullscreen state. The terminal zone
 functions just like a normal terminal and most key sequences - by
 default, all but the ones starting with @cite{C-c} and @cite{C-x}, plus @cite{M-x} -
 are sent directly to the terminal application. This is defined in
@@ -617,7 +617,7 @@ and setting @cite{mistty-tag-theme to `’nerd-icons}.
 @end cartouche
 
 @geindex command; mistty-toggle-keymap
-@geindex variable; mistty-default-keymap
+@geindex variable; mistty-terminal-zone-keymap
 
 In either of these modes, you can type @code{C-c C-k} or run @cite{M-x mistty-toggle-keymap} to switch between the @cite{mistty-prompt-map} and
 @cite{mistty-fullscreen-mode-map}. This way you can use normal Emacs
@@ -629,7 +629,7 @@ keyboard sign, @code{⌨} appears and disappears from the mode-line. @code{⌨}
 indicates that @cite{mistty-fullscreen-mode-map} is active.
 
 To change which keymap is installed by default, customize
-@cite{mistty-default-keymap} with @cite{M-x customize-option mistty-default-keymap}:
+@cite{mistty-terminal-zone-keymap} with @cite{M-x customize-option mistty-terminal-zone-keymap}:
 
 
 @itemize -
@@ -647,7 +647,7 @@ as well as in prompt mode.
 fullscreen mode as well as in prompt mode.
 @end itemize
 
-Regardless of the value of @cite{mistty-default-keymap}, you can still use
+Regardless of the value of @cite{mistty-terminal-zone-keymap}, you can still use
 @code{C-c C-k} (@cite{mistty-toggle-keymap}) to toggle between
 @cite{mistty-prompt-map} and @cite{mistty-fullscreen-mode-map}.
 
@@ -819,7 +819,7 @@ By default, it is bound to @code{S-<return>}.
 @geindex command; mistty-toggle
 
 @code{C-c C-j} jumps between the terminal and scrollback zone. If the
-point is in the terminal area, but not at cursor, the point is
+point is in the terminal zone, but not at cursor, the point is
 moved to the cursor.
 
 @geindex command; mistty-end-of-line-goto-cursor

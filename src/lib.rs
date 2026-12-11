@@ -282,7 +282,7 @@ fn flush_scrollback(term: &mut VTermFacade) -> Result<()> {
 ///
 /// This function returns the buffer position of the top right corner
 /// of the screen and the corresponding absolute scrolline. Everything
-/// before that position belongs in the scrollback area.
+/// before that position belongs in the scrollback zone.
 #[defun]
 pub(crate) fn render<'a>(
     env: &'a Env,

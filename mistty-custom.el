@@ -639,11 +639,11 @@ wants to use whose process is dead."
 (defcustom mistty-allow-clearing-scrollback nil
   "Let terminal commands clear the work buffer.
 
-In normal operations, once buffer content has left the terminal area,
+In normal operations, once buffer content has left the terminal zone,
 they cannot be modified by the application tied to the terminal.
 
 With this option set to non-nil, terminal applications can clear the
-whole buffer content, including history kept in the scrollback area, by
+whole buffer content, including history kept in the scrollback zone, by
 issuing reset (ESC C).
 
 In practice, this means that with this option set, the reset and clear

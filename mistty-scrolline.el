@@ -28,7 +28,7 @@
 ;; term-line-wrap set to t. A scrolline ends with a *real newline*, a
 ;; \n not marked with the text property term-line-wrap.
 ;;
-;; As the terminal moves down, scrollines enter the scrollback area
+;; As the terminal moves down, scrollines enter the scrollback zone
 ;; and fake newlines are removed, letting Emacs render them normally.
 ;;
 ;; Scrolline numbering is absolute, that is, the number doesn't change

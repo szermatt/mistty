@@ -719,7 +719,7 @@
                   ;; <2>:
                   mistty-sync-marker))))
 
-        ;; The scrolline area must have been processed and the
+        ;; The scrolline zone must have been processed and the
         ;; scrolline text properties set.
         (goto-char (point-min))
         (let ((scrolline 0))
@@ -968,7 +968,7 @@
   ;; point should be at cursor
   (should (= (point) (mistty-cursor)))
 
-  ;; point goes to the line just above terminal area
+  ;; point goes to the line just above terminal zone
   (mistty-toggle)
   (should (equal (concat
                   "$ echo two\n"
@@ -989,7 +989,7 @@
   (mistty-toggle)
   (should (= (point) (mistty-cursor)))
 
-  ;; point goes to the line just above terminal area
+  ;; point goes to the line just above terminal zone
   (mistty-toggle)
   (should (equal (concat
                   "$ echo two\n"
@@ -1793,7 +1793,7 @@
   (mistty-send-text "echo cmd")
 
   ;; Replace "cmd" with "command". There's "cmd" in the scrollback
-  ;; area, at prompt and in the prompt. Replacements at prompt get
+  ;; zone, at prompt and in the prompt. Replacements at prompt get
   ;; reverted, replacement in the prompt gets replayed. There's
   ;; only one hard-timeout, for the first cmd at prompt, after
   ;; that replay remembers the limit.
@@ -4204,7 +4204,7 @@ bindkey '^E' end-of-prompt")))
     (mistty-wait-for-output :regexp "^foo")
     (mistty-wait-for-output :str "$ " :cursor-at-end t)
 
-    ;; After leaving the terminal area, only the correct newlines are left.
+    ;; After leaving the terminal zone, only the correct newlines are left.
     (should (equal (concat
                     "$ echo hello, world\n"
                     "hello, world\n"
@@ -5911,7 +5911,7 @@ function prompt {
   (mistty-send-text "echo foobar")
   ;; With OSC133 B, MisTTY sets text properties on the prompt that
   ;; allow (beginning-of-line) to stop before the beginning of the
-  ;; user input area. This only works for the main (left) prompt.
+  ;; user input. This only works for the main (left) prompt.
   (beginning-of-line)
   (should (equal "[$ ]<>echo foobar"
                  (mistty-test-content
@@ -5951,7 +5951,7 @@ end")))
                   (line-end-position))))
   (mistty-send-and-wait-for-prompt)
 
-  ;; The same thing happen when text is in the scrollback area
+  ;; The same thing happen when text is in the scrollback zone
   (goto-char (point-min))
   (search-forward "echo foobar")
   (should (equal "echo foobar "

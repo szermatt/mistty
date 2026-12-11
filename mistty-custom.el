@@ -125,8 +125,8 @@ configuration option you need to a host to ~/.ssh/config."
 
 
 (declare-function mistty--update-secondary-mode "mistty")
-(defcustom mistty-default-keymap 'auto
-  "Keymap to install in the terminal area by default.
+(defcustom mistty-terminal-zone-keymap 'auto
+  "Keymap to install in the terminal zone by default.
 
 Valid values are:
 

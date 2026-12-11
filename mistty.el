@@ -4317,10 +4317,10 @@ mode."
 (defun mistty--default-secondary-mode-map ()
   "Return the default secondary mode map, before any override.
 
-This takes `mistty-default-keymap' into account, except for modes that
+This takes `mistty-terminal-zone-keymap' into account, except for modes that
 have no map (such as `dead', `off' and `capture')."
   (when-let* ((map-id (mistty--secondary-mode :map)))
-    (pcase mistty-default-keymap
+    (pcase mistty-terminal-zone-keymap
       ('prompt (if (eq map-id 'fullscreen-mode-map)
                    'prompt-map
                  map-id))
@@ -4331,7 +4331,7 @@ have no map (such as `dead', `off' and `capture')."
   "Return the secondary mode map.
 
 This merges the default map for the current secondary mode (taking
-`mistty-default-keymap' into account) with
+`mistty-terminal-zone-keymap' into account) with
 `mistty--secondary-mode-map-override'."
   (when-let* ((default (mistty--default-secondary-mode-map)))
     (or mistty--secondary-mode-map-override default)))
@@ -4419,7 +4419,7 @@ SECONDARY-MODE is the current secondary mode, or nil to query
   "Switch back to the default map for the mode.
 
 This switches back to the default keymap configured by
-`mistty-default-keymap' for the current terminal mode. This reverts any
+`mistty-terminal-zone-keymap' for the current terminal mode. This reverts any
 override set by `mistty-toggle-keymap'.
 
 This is equivalent to calling `mistty-toggle-keymap' with an argument
@@ -4438,7 +4438,7 @@ value:
 
 If MAP is \\='toggle or nil, toggle the fullscreen map on or off.
 If MAP is \\='auto, switch back to the default configured by
-    `mistty-default-keymap'.
+    `mistty-terminal-zone-keymap'.
 If MAP is \\='fullscreen, force the fullscreen map on,
     `mistty-fullscreen-mode-map'.
 If MAP is \\='prompt, force the prompt map on, `mistty-prompt-map'.

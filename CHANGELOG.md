@@ -1,6 +1,6 @@
 # Changelog
 
-## [2.5.0] - upcoming
+## [2.5.0] - 2016-12-11
 
 This release adds support for replaying changes outside of prompts. Replay is limited to the current position, so yank, deletion, and completion at point work, but search-and-replace doesn't.
 

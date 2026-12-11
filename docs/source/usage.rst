@@ -388,7 +388,34 @@ mistty-toggle-keymap` to switch between the `mistty-prompt-map` and
 shortcuts while in fullscreen mode or send key sequences directly to
 the terminal while in prompt mode.
 
-As you switch between these maps, you'll notice, that the little
+* `mistty-prompt-map`
+   sends some keys to the terminal. This is useful in situations where
+   you want to have access to Emacs commands on the terminal .Bind to
+   this map the keys you usually use on a command line prompt and map
+   them to `mistty-send-key`.
+
+* `mistty-fullscreen-mode-map`
+   sends almost all keys to the terminal, leaving out only `C-c` and
+   `C-x` and `M-x` as important Emacs shortcuts. Bind to `nil` the
+   keys that correspond to Emacs command you always want to have
+   available.
+
+Here's an example configuration that makes C-r and shift-return
+available on prompts, keep yank and help always available:
+
+.. code-block:: elisp
+
+  (use-package mistty
+    :bind (:map mistty-prompt-map
+            ("C-r" . mistty-send-key)
+            ("S-<return>" . mistty-send-key)
+           :map mistty-fullscreen-mode-map
+            ("C-y" . nil) ;; yank
+            ("M-y" . nil) ;; yank-pop
+            ("C-h" . nil)))
+
+
+As you switch between these maps, you'll notice, that a little
 keyboard sign, ``⌨`` appears and disappears from the mode-line. ``⌨``
 indicates that `mistty-fullscreen-mode-map` is active.
 

@@ -865,6 +865,39 @@ Emacs point is elsewhere in the buffer."
   "Asserts that the current buffer has a live process."
   (unless (process-live-p mistty-proc) (error "No running process")))
 
+(defmacro mistty--run-hook-at (pos hook &rest args)
+  "Run HOOK with ARGS, with point at POS if non-nil.
+
+HOOK must be an unquoted hook symbol.
+Errors are logged and ignored so that all functions in HOOK are called.
+Point is preserved around each hook function."
+  (let (bindings)
+    (when pos
+      (push `(pos ,pos) bindings))
+    (when args
+      (push `(args (list ,@args)) bindings))
+    (let ((body `(run-hook-wrapped
+                  ',hook
+                  (lambda (func)
+                    (prog1 nil
+                      (save-excursion
+                        ,@(when pos `((when pos (goto-char pos))))
+                        (mistty-with-errors-logged ,(symbol-name hook)
+                          ,(if args
+                               `(apply func args)
+                             `(funcall func)))))))))
+      (if bindings
+          `(let ,(nreverse bindings)
+             ,body)
+        body))))
+
+(defmacro mistty--run-hook (hook &rest args)
+  "Run HOOK with ARGS, logging and ignoring errors.
+
+HOOK must be an unquoted hook symbol.
+Point is preserved around each hook function."
+  `(mistty--run-hook-at nil ,hook ,@args))
+
 (cl-defun mistty-exec (program &key width height)
   "Execute PROGRAM in the current buffer.
 
@@ -964,7 +997,7 @@ window."
             (mistty--check-buffer-focus (current-buffer))
             (mistty--wrap-capf-functions)
             (mistty--update-secondary-mode)
-            (mistty--run-hook 'mistty-after-process-start-hook)
+            (mistty--run-hook mistty-after-process-start-hook)
             (setq success t))
         (unless success
           (kill-buffer work-buffer))))))
@@ -1721,7 +1754,7 @@ Also updates prompt and point."
         (mistty--mark-prompt-fields prompt prompt-beg))
 
       (when prompt-opened
-        (mistty--run-hook-at prompt-beg 'mistty-prompt-opened-hook))))
+        (mistty--run-hook-at prompt-beg mistty-prompt-opened-hook))))
 
   (let ((v (and (mistty--active-prompt)
                 (not (mistty--can-click-to-move-p))
@@ -1834,7 +1867,7 @@ to figure out a good time to call
                  (eql (car mistty--self-insert-line)
                       (mistty--distance (mistty--bol (point)) origin)))
         (setq mistty--self-insert-line nil)
-        (mistty--run-hook 'mistty-interactive-insert-hook)))))
+        (mistty--run-hook mistty-interactive-insert-hook)))))
 
 (defun mistty--handle-sync-events (events)
   "Handle EVENTS returned by `mistty--term-sync'."
@@ -1843,29 +1876,9 @@ to figure out a good time to call
     (pcase ev
       (`(command-finished ,status ,scrolline)
        (mistty--run-hook-at (mistty--find-scrolline scrolline)
-                            'mistty-command-finished-hook
+                            mistty-command-finished-hook
                             status))
       (_ (mistty-log "Unknown event: %S" ev)))))
-
-(defun mistty--run-hook-at (pos hook &rest args)
-  "Run HOOK with ARGS, with point at POS if non-nil.
-
-Errors are logged and ignored so that all functions in HOOK are called.
-Point is preserved around each hook function."
-  (run-hook-wrapped
-   hook
-   (lambda (func)
-     (prog1 nil
-       (save-excursion
-         (when pos (goto-char pos))
-         (mistty-with-errors-logged (symbol-name hook)
-           (apply func args)))))))
-
-(defun mistty--run-hook (hook &rest args)
-  "Run HOOK with ARGS, logging and ignoring errors.
-
-Point is preserved around each hook function."
-  (apply #'mistty--run-hook-at nil hook args))
 
 (defun mistty-simulate-self-insert-command ()
   "Simulate the execution of `self-insert-command'.
@@ -1879,8 +1892,8 @@ value (by default, it is nil)."
   (when mistty-simulate-self-insert-command
     (let ((last-command 'self-insert-command)
           (this-command 'self-insert-command))
-      (mistty--run-hook 'pre-command-hook)
-      (mistty--run-hook 'post-command-hook))))
+      (mistty--run-hook pre-command-hook)
+      (mistty--run-hook post-command-hook))))
 
 (defun mistty--match-special-prompt-regexp-p ()
   "Return t if `mistty-special-prompt-regexp' matches, nil otherwise.
@@ -1995,7 +2008,7 @@ SCROLLINE is a scrolline that's currently visible on the terminal."
       (setq mistty--scrolline-home-num scrolline)
       (move-overlay mistty--sync-ov mistty-sync-marker (point-max))
       (dolist (prompt closed-prompts)
-        (mistty--run-hook 'mistty-command-started-hook
+        (mistty--run-hook mistty-command-started-hook
                           (mistty--prompt-cmdline prompt))))))
 
 (defun mistty--process-archived-prompts (limit-pos)
@@ -3546,7 +3559,7 @@ Width and height are limited to `mistty-min-terminal-width' and
     (mistty--release-all-changesets)
     (setq mistty-fullscreen t)
     (mistty--update-secondary-mode)
-    (mistty--run-hook 'mistty-entered-fullscreen-hook)
+    (mistty--run-hook mistty-entered-fullscreen-hook)
     (mistty-log "Entered fullscreen mode")))
 
 (defun mistty--leave-fullscreen (work-buffer)
@@ -3557,7 +3570,7 @@ Width and height are limited to `mistty-min-terminal-width' and
     (mistty--release-all-changesets)
     (mistty--maybe-stop-keeping-markers)
     (mistty--update-secondary-mode)
-    (mistty--run-hook 'mistty-left-fullscreen-hook)
+    (mistty--run-hook mistty-left-fullscreen-hook)
     (mistty-log "Left fullscreen mode")))
 
 (defun mistty--update-mode-line ()
@@ -3786,7 +3799,7 @@ can later be created with `mistty--realize-possible-prompt'."
 
     (mistty--update-secondary-mode)
     (mistty--run-hook-at (marker-position mistty-sync-marker)
-                         'mistty-prompt-opened-hook)))
+                         mistty-prompt-opened-hook)))
 
 (defun mistty--prompt-contains-pos (prompt pos)
   "Return non-nil if POS is inside PROMPT."
@@ -4294,7 +4307,7 @@ mode."
   (let ((mode (mistty-secondary-mode)))
     (unless (eq mode mistty--last-secondary-mode)
       (setq mistty--last-secondary-mode mode)
-      (mistty--run-hook 'mistty-secondary-mode-changed-hook mode))))
+      (mistty--run-hook mistty-secondary-mode-changed-hook mode))))
 
 (defun mistty--default-secondary-mode-map ()
   "Return the default secondary mode map, before any override.

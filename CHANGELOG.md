@@ -2,30 +2,43 @@
 
 ## [2.5.0] - upcoming
 
-This release adds support for replaying changes outside of prompts. Replay is limited to the current position, so yank, deletion, completion at point, hippie completion, or dabbrev work, but search-and-replace don't.
+This release adds support for replaying changes outside of prompts. Replay is limited to the current position, so yank, deletion, and completion at point work, but search-and-replace doesn't.
+
+**Behavior has changed** Before, MisTTY would resize the terminal zone or throw an error when the user attempted to edit an non-editable section of the terminal, now, MisTTY sends the edit to the app, which might or might not support that.
 
 ### Changed
 
 - Inhibit replay while the region is active so terminal redraws don't disrupt the active selection ([`f5395e7`](https://github.com/szermatt/mistty/commit/f5395e7), [`2855735`](https://github.com/szermatt/mistty/commit/2855735))
 - Update nerd-font mode-line icons for `'running` and `'off` states ([`00453d3`](https://github.com/szermatt/mistty/commit/00453d3))
+- The tag for the prompt and fullscreen keymap is now always displayed in the mode line ([`e5caae5`](https://github.com/szermatt/mistty/commit/e5caae5))
+
 
 ### Added
 
-- Support limited editing (inserts and single-line deletes at cursor) in fullscreen and non-prompt modes ([`68ea7e8`](https://github.com/szermatt/mistty/commit/68ea7e8), [`6a7f759`](https://github.com/szermatt/mistty/commit/6a7f759))
-- Add `mistty-cursor-mode` (disabled by default) to display the terminal cursor position as a box overlay (or color change on TTY), tracking terminal cursor visibility ([`be0ec1d`](https://github.com/szermatt/mistty/commit/be0ec1d), [`953bcd8`](https://github.com/szermatt/mistty/commit/953bcd8), [`6759517`](https://github.com/szermatt/mistty/commit/6759517), [`42a215c`](https://github.com/szermatt/mistty/commit/42a215c))
-- Add `mistty-secondary-mode`, `mistty-add-user-map`, and `mistty-remove-user-map` for packages integrating with MisTTY ([`e86f76f`](https://github.com/szermatt/mistty/commit/e86f76f), [`53e5b96`](https://github.com/szermatt/mistty/commit/53e5b96))
-- Add `mistty-prompt-opened-hook`, `mistty-command-started-hook`, and `mistty-secondary-mode-changed-hook` hooks ([`6b104de`](https://github.com/szermatt/mistty/commit/6b104de))
-- Add `mistty-default-keymap` customization option to choose which keymap (`'auto`, `'prompt`, or `'fullscreen`) is installed in the terminal zone by default ([`70f2046`](https://github.com/szermatt/mistty/commit/70f2046))
-- Add optional `direct` argument to `mistty-send-string` to signal `mistty-error-busy` instead of falling back to inserting into the buffer ([`1c88ec2`](https://github.com/szermatt/mistty/commit/1c88ec2))
+- Support limited editing (inserts and single-line deletes at cursor) in non-prompt modes ([`68ea7e8`](https://github.com/szermatt/mistty/commit/68ea7e8), [`6a7f759`](https://github.com/szermatt/mistty/commit/6a7f759))
+- Add `mistty-cursor-mode`, disabled by default, to display the terminal cursor position, tracking terminal cursor visibility ([`be0ec1d`](https://github.com/szermatt/mistty/commit/be0ec1d), [`953bcd8`](https://github.com/szermatt/mistty/commit/953bcd8), [`6759517`](https://github.com/szermatt/mistty/commit/6759517), [`42a215c`](https://github.com/szermatt/mistty/commit/42a215c))
+- Add `mistty-default-keymap` customization option to choose which of the prompt or fullscreen keymap  is installed in the terminal zone. ([`70f2046`](https://github.com/szermatt/mistty/commit/70f2046))
+- Extended publicly available hooks and methods to make integrating with MisTTY easier. ([`e86f76f`](https://github.com/szermatt/mistty/commit/e86f76f), [`53e5b96`](https://github.com/szermatt/mistty/commit/53e5b96), [`6b104de`](https://github.com/szermatt/mistty/commit/6b104de), [`1c88ec2`](https://github.com/szermatt/mistty/commit/1c88ec2))
+  - optional `direct` argument to `mistty-send-string` to avoid falling back to inserting into the buffer
+  - `mistty-add-user-map`, `mistty-remove-user-map`
+  - `mistty-prompt-opened-hook`
+  - `mistty-command-started-hook`
+  - `mistty-secondary-mode`
+  - `mistty-secondary-mode-changed-hook`
+
+  See the section [`Extending MisTTY`](https://mistty.readthedocs.io/en/latest/extensions.html) in the documentation.
+
+
 
 ### Fixed
 
-- Use `^?` (`\C-?`) instead of `\C-h` for backspace when replaying deletions ([`40cfbaf`](https://github.com/szermatt/mistty/commit/40cfbaf))
-- Improve logic for moving cursor to point in command-line tools with nonstandard behavior: fall back to careful moves, hide intermediate states, avoid being confused by temporarily cleared screen [`a1b1efa`](https://github.com/szermatt/mistty/commit/a1b1efa) [`f456ff8`](https://github.com/szermatt/mistty/commit/f456ff8)
+- Improve logic for moving cursor to point in command-line tools with nonstandard behavior, falling back to careful moves. Also hide intermediate states, to avoid MisTTY being confused by temporarily cleared screen  ([`a1b1efa`](https://github.com/szermatt/mistty/commit/a1b1efa), [`f456ff8`](https://github.com/szermatt/mistty/commit/f456ff8))
 - Don't forward mouse clicks when replay is inhibited (e.g., during long-running Emacs commands like yasnippet) ([`2f1f25d`](https://github.com/szermatt/mistty/commit/2f1f25d))
 - Keep prompt and fullscreen keymaps inactive during long-running Emacs commands ([`4880ce1`](https://github.com/szermatt/mistty/commit/4880ce1), [`0832a36`](https://github.com/szermatt/mistty/commit/0832a36))
 - Anchor fullscreen terminals at the current line in `alacritty` by writing the current prompt to scrollback first ([`d21b92b`](https://github.com/szermatt/mistty/commit/d21b92b))
 - Preserve main screen lines in scrollback when resetting the terminal in fullscreen mode in `alacritty` ([`86eb4c1`](https://github.com/szermatt/mistty/commit/86eb4c1))
+- Use `^?` (`\C-?`) instead of `\C-h` for backspace when replaying deletions ([`40cfbaf`](https://github.com/szermatt/mistty/commit/40cfbaf))
+
 
 ## [2.4.1] - 2026-12-01
 

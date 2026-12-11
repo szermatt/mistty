@@ -20,7 +20,7 @@
 
 @copying
 @quotation
-MisTTY 2.4.2snapshot
+MisTTY 2.5.0
 
 Stephane Zermatten
 
@@ -624,7 +624,49 @@ In either of these modes, you can type @code{C-c C-k} or run @cite{M-x mistty-to
 shortcuts while in fullscreen mode or send key sequences directly to
 the terminal while in prompt mode.
 
-As you switch between these maps, you’ll notice, that the little
+
+@itemize *
+
+@item 
+
+@table @asis
+
+@item @cite{mistty-prompt-map}
+
+sends some keys to the terminal. This is useful in situations where
+you want to have access to Emacs commands on the terminal .Bind to
+this map the keys you usually use on a command line prompt and map
+them to @cite{mistty-send-key}.
+@end table
+
+@item 
+
+@table @asis
+
+@item @cite{mistty-fullscreen-mode-map}
+
+sends almost all keys to the terminal, leaving out only @cite{C-c} and
+@cite{C-x} and @cite{M-x} as important Emacs shortcuts. Bind to @cite{nil} the
+keys that correspond to Emacs command you always want to have
+available.
+@end table
+@end itemize
+
+Here’s an example configuration that makes C-r and shift-return
+available on prompts, keep yank and help always available:
+
+@example
+(use-package mistty
+  :bind (:map mistty-prompt-map
+          ("C-r" . mistty-send-key)
+          ("S-<return>" . mistty-send-key)
+         :map mistty-fullscreen-mode-map
+          ("C-y" . nil) ;; yank
+          ("M-y" . nil) ;; yank-pop
+          ("C-h" . nil)))
+@end example
+
+As you switch between these maps, you’ll notice, that a little
 keyboard sign, @code{⌨} appears and disappears from the mode-line. @code{⌨}
 indicates that @cite{mistty-fullscreen-mode-map} is active.
 

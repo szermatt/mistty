@@ -1,6 +1,6 @@
 [package]
 name = "mistty-alacritty-vt"
-version = "2.4.2-dev"
+version = "2.5.0"
 edition = "2024"
 authors = ["Stephane Zermatten <szermatt@gmx.net>"]
 publish = false

@@ -6,8 +6,8 @@ project = 'MisTTY'
 copyright = '2023-2026, Stephane Zermatten'
 author = 'Stephane Zermatten'
 
-release = '2.4.2snapshot'
-version = '2.4.2snapshot'
+release = '2.5.0'
+version = '2.5.0'
 
 # -- General configuration
 

@@ -964,7 +964,7 @@ window."
             (mistty--check-buffer-focus (current-buffer))
             (mistty--wrap-capf-functions)
             (mistty--update-secondary-mode)
-            (run-hooks 'mistty-after-process-start-hook)
+            (mistty--run-hook 'mistty-after-process-start-hook)
             (setq success t))
         (unless success
           (kill-buffer work-buffer))))))
@@ -1410,7 +1410,8 @@ buffer is killed."
    'mistty-after-process-end-hook
    (lambda (fun)
      (mistty--with-live-buffer buf
-       (funcall fun proc)
+       (mistty-with-errors-logged "mistty-after-process-end-hook"
+         (funcall fun proc))
 
        ;; continue
        t))))
@@ -1833,8 +1834,7 @@ to figure out a good time to call
                  (eql (car mistty--self-insert-line)
                       (mistty--distance (mistty--bol (point)) origin)))
         (setq mistty--self-insert-line nil)
-        (run-hook-wrapped 'mistty-interactive-insert-hook
-                          #'mistty--run-hook-ignoring-errors)))))
+        (mistty--run-hook 'mistty-interactive-insert-hook)))))
 
 (defun mistty--handle-sync-events (events)
   "Handle EVENTS returned by `mistty--term-sync'."
@@ -1867,14 +1867,6 @@ Point is preserved around each hook function."
 Point is preserved around each hook function."
   (apply #'mistty--run-hook-at nil hook args))
 
-(defun mistty--run-hook-ignoring-errors (func)
-  "Run FUNC with ARGS ignoring any errors.
-
-Errors are reported to `message' and ignored."
-  (prog1 nil ; call the next hook
-    (with-demoted-errors "[mistty] hook failed: %s"
-      (funcall func))))
-
 (defun mistty-simulate-self-insert-command ()
   "Simulate the execution of `self-insert-command'.
 
@@ -1887,16 +1879,8 @@ value (by default, it is nil)."
   (when mistty-simulate-self-insert-command
     (let ((last-command 'self-insert-command)
           (this-command 'self-insert-command))
-      (run-hook-wrapped 'pre-command-hook #'mistty--wrap-pre-post-command)
-      (run-hook-wrapped 'post-command-hook #'mistty--wrap-pre-post-command))))
-
-(defun mistty--wrap-pre-post-command (func)
-  "Run a pre or post command FUNC.
-
-For `mistty-simulate-self-insert'."
-  (prog1 nil ; call the next hook
-    (unless (and (symbolp func) (string-prefix-p "mistty-" (symbol-name func)))
-      (mistty--run-hook-ignoring-errors func))))
+      (mistty--run-hook 'pre-command-hook)
+      (mistty--run-hook 'post-command-hook))))
 
 (defun mistty--match-special-prompt-regexp-p ()
   "Return t if `mistty-special-prompt-regexp' matches, nil otherwise.
@@ -3562,7 +3546,7 @@ Width and height are limited to `mistty-min-terminal-width' and
     (mistty--release-all-changesets)
     (setq mistty-fullscreen t)
     (mistty--update-secondary-mode)
-    (run-hooks 'mistty-entered-fullscreen-hook)
+    (mistty--run-hook 'mistty-entered-fullscreen-hook)
     (mistty-log "Entered fullscreen mode")))
 
 (defun mistty--leave-fullscreen (work-buffer)
@@ -3573,7 +3557,7 @@ Width and height are limited to `mistty-min-terminal-width' and
     (mistty--release-all-changesets)
     (mistty--maybe-stop-keeping-markers)
     (mistty--update-secondary-mode)
-    (run-hooks 'mistty-left-fullscreen-hook)
+    (mistty--run-hook 'mistty-left-fullscreen-hook)
     (mistty-log "Left fullscreen mode")))
 
 (defun mistty--update-mode-line ()

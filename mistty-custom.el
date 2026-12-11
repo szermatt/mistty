@@ -618,7 +618,7 @@ annoyed by this difference."
   :group 'mistty-editing
   :type '(boolean))
 
-(defcustom mistty-simulate-self-insert-command nil
+(defcustom mistty-simulate-self-insert-command t
   "Try to make auto-completion work.
 
 This option turns on a hack that attempts to make auto-completion

@@ -1633,13 +1633,11 @@ Also updates prompt and point."
                  (not mistty--inhibit)
                  (not (memq (mistty--queue-interact-type mistty--queue)
                             '(replay limited-replay cursor-to-point)))))
-    (let* ((inhibit-modification-hooks t)
-           (inhibit-read-only t)
-           (old-point-max (point-max))
+    (let* ((old-point-max (point-max))
            (in-term-region (>= (point) mistty-sync-marker))
            (at-cursor (= (point) mistty--cursor))
            (move-to-cursor (and (not (eq mistty-goto-cursor-next-time 'off))
-                                  (or mistty-goto-cursor-next-time at-cursor)))
+                                (or mistty-goto-cursor-next-time at-cursor)))
            (keep-markers (or mistty--refresh-keep-markers
                              ;; do we need to keep point position?
                              (and in-term-region
@@ -1649,24 +1647,27 @@ Also updates prompt and point."
       (mistty--inhibit-undo
        (save-restriction
          (widen)
-         (setq mistty--need-refresh nil)
-         (mistty-log "refresh (%s)@%s"
-                     (if keep-markers "keep-markers" "quick")
-                     mistty--scrolline-home-num)
-         (pcase-setq `(,sync-pos ,sync-scrolline ,events)
-                     (mistty--term-sync
-                      mistty--term
-                      (current-buffer)
-                      mistty-sync-marker
-                      mistty--scrolline-home-num
-                      keep-markers
-                      mistty--cursor))
-         (when (or (/= sync-pos mistty-sync-marker)
-                   (/= sync-scrolline mistty--scrolline-home-num))
-           (mistty--set-sync-mark sync-pos sync-scrolline))
-         (mistty--update-cursor-overlay)
-         (unless mistty-fullscreen
-           (mistty--post-process-prompts))))
+         (let* ((inhibit-modification-hooks t)
+                (inhibit-read-only t))
+
+           (setq mistty--need-refresh nil)
+           (mistty-log "refresh (%s)@%s"
+                       (if keep-markers "keep-markers" "quick")
+                       mistty--scrolline-home-num)
+           (pcase-setq `(,sync-pos ,sync-scrolline ,events)
+                       (mistty--term-sync
+                        mistty--term
+                        (current-buffer)
+                        mistty-sync-marker
+                        mistty--scrolline-home-num
+                        keep-markers
+                        mistty--cursor))
+           (when (or (/= sync-pos mistty-sync-marker)
+                     (/= sync-scrolline mistty--scrolline-home-num))
+             (mistty--set-sync-mark sync-pos sync-scrolline))
+           (mistty--update-cursor-overlay)
+           (unless mistty-fullscreen
+             (mistty--post-process-prompts)))))
 
       ;; move point
       (when move-to-cursor
@@ -1679,6 +1680,9 @@ Also updates prompt and point."
         (when (> (point-max) old-point-max)
           (mistty--maybe-scroll-window-down)))
 
+      ;; run hooks
+      (cl-assert (not inhibit-modification-hooks))
+      (cl-assert (not inhibit-read-only))
       (mistty--report-self-inserted-text)
       (mistty--handle-sync-events events))))
 

@@ -467,3 +467,212 @@ that starts with the text currently between START and END."
   (when (delq nil (mapcar (lambda (ov) (overlay-get ov 'goto-address))
                           (overlays-at pos)))
     t))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-disabled (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+
+    (abbrev-mode -1)
+    (should-not abbrev-mode)
+    (execute-kbd-macro (kbd "e h SPC"))
+    (mistty-wait-for-output :str "$ eh " :cursor-at-end t)
+    (should (equal "$ eh <><1>"
+                   (mistty-test-content :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-with-space (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+
+    (abbrev-mode 1)
+    (execute-kbd-macro (kbd "e h SPC"))
+    (mistty-wait-for-output :str "echo hello ")
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (should (equal "$ echo hello <><1>"
+                   (mistty-test-content :show (list (point) (mistty-cursor)))))
+    (execute-kbd-macro (kbd "w l d SPC"))
+    (mistty-wait-for-output :str "echo hello world ")
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (should (equal "$ echo hello world <><1>"
+                   (mistty-test-content :show (list (point) (mistty-cursor)))))
+    (should (equal "hello world" (mistty-send-and-capture-command-output)))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-multiple (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+
+    (abbrev-mode 1)
+    (execute-kbd-macro (kbd "e h SPC w l d SPC"))
+    (mistty-wait-for-output :str "world ")
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (should (equal "$ echo hello world <><1>"
+                   (mistty-test-content :show (list (point) (mistty-cursor)))))
+    (should (equal "hello world" (mistty-send-and-capture-command-output)))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-with-punctuation (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+
+    (abbrev-mode 1)
+    (execute-kbd-macro (kbd "e h ."))
+    (mistty-wait-for-output :str "hello")
+    (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+    (should (equal "$ echo hello.<><1>"
+                   (mistty-test-content :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-in-line (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+
+    (abbrev-mode 1)
+    (let ((start (pos-bol)))
+      (mistty-send-text "world")
+      (mistty-run-command (backward-word))
+      (mistty-wait-for-output :test (lambda () (= (point) (mistty-cursor))))
+      (execute-kbd-macro (kbd "e h SPC"))
+      (mistty-wait-for-output :str "echo hello world" :start start)
+      (mistty-wait-for-output :test (lambda () (mistty--queue-empty-p mistty--queue)))
+      (should (equal "$ echo hello <><1>world"
+                     (mistty-test-content
+                      :start start
+                      :show (list (point) (mistty-cursor)))))
+      (should (equal "hello world" (mistty-send-and-capture-command-output))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-not-echoed (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    ;; Fast typer: RET pressed before "eh" is echoed back.
+    (execute-kbd-macro (kbd "e h RET"))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo hello\nhello\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-fully-echoed (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    (mistty-run-command
+     (let ((this-command 'mistty-self-insert))
+       (mistty-self-insert 1 ?e)))
+    (mistty-wait-for-output :str "$ e" :cursor-at-end t)
+    (mistty-run-command
+     (let ((this-command 'mistty-self-insert)
+           (last-command 'mistty-self-insert))
+       (mistty-self-insert 1 ?h)))
+    (mistty-wait-for-output :str "$ eh" :cursor-at-end t)
+    (should-not mistty--self-insert-line)
+    (mistty-run-command
+     (let ((this-command 'mistty-send-command)
+           (last-command 'mistty-self-insert))
+       (mistty-send-command)))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo hello\nhello\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-half-echoed (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    (mistty-run-command
+     (let ((this-command 'mistty-self-insert))
+       (mistty-self-insert 1 ?e)))
+    (mistty-wait-for-output :str "$ e" :cursor-at-end t)
+    (should-not mistty--self-insert-line)
+    (execute-kbd-macro (kbd "h RET"))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo hello\nhello\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-multiple (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    (execute-kbd-macro (kbd "e h SPC w l d RET"))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo hello world\nhello world\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-not-typed (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    ;; Text not typed with mistty-self-insert must not expand on RET.
+    (mistty-send-text "echo wld")
+    (let ((last-command nil))
+      (execute-kbd-macro (kbd "RET")))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo wld\nwld\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-non-echoing (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode 1)
+
+    ;; Non-echoing prompt (e.g. password): must not expand abbrev.
+    (let ((mistty-timeout-s 0.2)
+          (mistty-expected-issues '(hard-timeout)))
+      (mistty-send-text "read -s -p 'PW: ' pw; printf '\\nGOT:%s\\n' \"$pw\"")
+      (mistty-send-command)
+      (mistty-wait-for-output :str "PW: ")
+      (execute-kbd-macro (kbd "e h RET"))
+      (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+      (should-not mistty-expected-issues)
+      (should (string-match-p "GOT:eh\n" (mistty-test-content))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-disabled (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo hello")
+    (define-abbrev local-abbrev-table "wld" "world")
+    (abbrev-mode -1)
+
+    (execute-kbd-macro (kbd "e c h o SPC w l d RET"))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo wld\nwld\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-newline (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo 'hello")
+    (abbrev-mode 1)
+
+    ;; S-<return> inserts a newline in a way that doesn't submit the
+    ;; command. It should also expand abbrevs.
+    (execute-kbd-macro (kbd "e h S-<return> w o r l d '"))
+    (mistty-wait-for-output :str "world'")
+    (should (equal "$ echo 'hello\nworld'<><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))
+
+(mistty-deftest mistty-compat-test-expand-abbrev-at-eol-chained (:selected t :type all)
+  (let ((local-abbrev-table (make-abbrev-table)))
+    (define-abbrev local-abbrev-table "eh" "echo 'hello")
+    (abbrev-mode 1)
+
+    (execute-kbd-macro (kbd "e h ' RET"))
+    (mistty-wait-for-output :str "\n$ " :cursor-at-end t)
+    (should (equal "$ echo 'hello'\nhello\n$ <><1>"
+                   (mistty-test-content
+                    :show (list (point) (mistty-cursor)))))))

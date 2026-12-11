@@ -32,6 +32,7 @@
 ;; https://mistty.readthedocs.io/en/latest/
 ;;
 
+(require 'abbrev)
 (require 'seq)
 (require 'subr-x)
 (require 'pcase)
@@ -1856,22 +1857,68 @@ prompt and right prompts."
                  front-sticky (field inhibit-line-move-field-capture)
                  rear-nonsticky t))))))
 
+(defun mistty--self-insert-line-echoed-p (self-insert-line)
+  "Return non-nil if SELF-INSERT-LINE has been echoed back at point."
+  (when (and self-insert-line
+             (= (point) (mistty-cursor)))
+    (let* ((str (apply #'concat (reverse (cdr self-insert-line))))
+           (origin (- (point) (length str))))
+      (and (string= str (mistty--safe-bufstring origin (point)))
+           (eql (car self-insert-line)
+                (mistty--distance (mistty--bol (point)) origin))))))
+
+(defun mistty--after-word-and-non-word-p ()
+  "Return non-nil if point is after a word char followed by a non-word char.
+
+Syntax class 2 is word constituent."
+  (and (not (equal 2 (syntax-class (syntax-after (1- (point))))))
+       (equal 2 (syntax-class (syntax-after (- (point) 2))))))
+
+(defun mistty--self-insert-line-has-abbrev-p (self-insert-line &optional non-word)
+  "Return non-nil if SELF-INSERT-LINE would trigger an abbrev before point.
+
+When NON-WORD is non-nil, also require that the simulated text
+ends with a non-word character preceded by a word character."
+  (let* ((str (apply #'concat (reverse (cdr self-insert-line))))
+         (origin-dist (car self-insert-line))
+         (bol (mistty--bol (point)))
+         (cur-dist (mistty--distance bol (point)))
+         ;; Part of SELF-INSERT-LINE may have already been echoed into
+         ;; the buffer while the rest is still in flight; compute how
+         ;; many characters are already present before point.
+         (echoed (- cur-dist origin-dist)))
+    (when (and (>= echoed 0)
+               (<= echoed (length str))
+               (string-prefix-p (mistty--safe-bufstring
+                                 (- (point) echoed) (point))
+                                str))
+      (let ((prefix (mistty--safe-bufstring bol (point)))
+            (suffix (substring str echoed))
+            (local-table local-abbrev-table)
+            (syntax (syntax-table))
+            (orig-major-mode major-mode))
+        ;; Simulate the full line in a temporary buffer with the
+        ;; current syntax table, abbrev table, and major-mode (in case
+        ;; an abbrev table's :enable-function inspects major-mode).
+        (with-temp-buffer
+          (set-syntax-table syntax)
+          (setq-local local-abbrev-table local-table)
+          (let ((major-mode orig-major-mode))
+            (insert prefix suffix)
+            (and (or (not non-word)
+                     (mistty--after-word-and-non-word-p))
+                 (or (not (eq abbrev-expand-function #'abbrev--default-expand))
+                     (abbrev--before-point)))))))))
+
 (defun mistty--report-self-inserted-text ()
   "Report self-inserted text that was just echoed back.
 
 This function compares the buffer with `mistty--self-insert-line'
 to figure out a good time to call
 `mistty-interactive-insert-hook'."
-  (when (and mistty--self-insert-line
-             (= (point) (mistty-cursor)))
-    (let* ((str (apply #'concat (reverse (cdr mistty--self-insert-line))))
-           (origin (- (point) (length str))))
-      (when (and (string= str (mistty--safe-bufstring
-                               origin (point)))
-                 (eql (car mistty--self-insert-line)
-                      (mistty--distance (mistty--bol (point)) origin)))
-        (setq mistty--self-insert-line nil)
-        (mistty--run-hook mistty-interactive-insert-hook)))))
+  (when (mistty--self-insert-line-echoed-p mistty--self-insert-line)
+    (setq mistty--self-insert-line nil)
+    (mistty--run-hook mistty-interactive-insert-hook)))
 
 (defun mistty--handle-sync-events (events)
   "Handle EVENTS returned by `mistty--term-sync'."
@@ -1883,6 +1930,76 @@ to figure out a good time to call
                             mistty-command-finished-hook
                             status))
       (_ (mistty-log "Unknown event: %S" ev)))))
+
+(defun mistty--expand-abbrev-at-point (&optional prepend)
+  "Call `expand-abbrev' and replay its effect.
+
+If PREPEND is non-nil, prepend the replay interaction to `mistty--queue'."
+  (when (expand-abbrev)
+    ;; Include any trailing delimiter character (e.g. space or
+    ;; punctuation) in the changeset so replay replaces
+    ;; "<abbrev><char>" in place instead of moving the cursor left
+    ;; over <char>, which isn't possible in limited replays.
+    (when-let* ((cs (mistty--active-changeset)))
+      (when (equal (1- (point)) (mistty--changeset-end cs))
+        (let ((char (char-before)))
+          (delete-char -1)
+          (insert char))))
+    (mistty--pickup-changes prepend)))
+
+(defun mistty--expand-abbrev-interaction (&optional non-word)
+  "Build a `mistty--interact' that expands abbrev before point.
+
+When NON-WORD is non-nil, only expand if point is immediately
+after a non-word character preceded by a word character (as after
+a self-inserted delimiter).
+
+This waits for any pending self-inserted text in
+`mistty--self-insert-line' to be echoed back if it could trigger
+an abbrev, then expands the abbrev and prepends a replay
+interaction."
+  (mistty--interact expand-abbrev (interact)
+    (let ((self-insert-line mistty--self-insert-line))
+      ;; Newline triggers always end the self-insert run. Non-word
+      ;; triggers only clear `mistty--self-insert-line' when an abbrev
+      ;; actually matches so `mistty-interactive-insert-hook' still
+      ;; runs for non-abbrev text.
+      (unless non-word
+        (setq mistty--self-insert-line nil))
+      (cond
+       ;; All self-inserted text has already been echoed back.
+       ((or (null self-insert-line)
+            (mistty--self-insert-line-echoed-p self-insert-line))
+        (when (and (= (point) (mistty-cursor))
+                   (or (not non-word)
+                       (mistty--after-word-and-non-word-p))
+                   (mistty--expand-abbrev-at-point 'prepend))
+          (setq mistty--self-insert-line nil))
+        (mistty--interact-done))
+
+       ;; Some self-inserted text hasn't been echoed yet, and it would
+       ;; match an abbrev: wait for it to be echoed before expanding.
+       ((mistty--self-insert-line-has-abbrev-p self-insert-line non-word)
+        (setq mistty--self-insert-line nil)
+        (mistty--interact-wait-for-output-then
+         (lambda ()
+           (mistty--expand-abbrev-at-point 'prepend)
+           (mistty--interact-done))
+         :pred (lambda ()
+                 (mistty--self-insert-line-echoed-p
+                  self-insert-line))
+         :on-timeout #'mistty--interact-done))
+
+       ;; Pending text wouldn't match any abbrev anyway.
+       (t (mistty--interact-done))))))
+
+(defun mistty--maybe-expand-abbrev-before-newline ()
+  "Enqueue abbrev expansion before a newline if appropriate."
+  (when (and abbrev-mode
+             (eq last-command 'mistty-self-insert))
+    (mistty--enqueue
+     mistty--queue
+     (mistty--expand-abbrev-interaction))))
 
 (defun mistty-simulate-self-insert-command ()
   "Simulate the execution of `self-insert-command'.
@@ -2138,6 +2255,7 @@ In all other cases, this command delegate to `newline-and-indent'."
         (deactivate-mark)
         (mistty--pickup-changes)
         (call-interactively #'mistty-send-command))
+    (setq mistty--self-insert-line nil)
     (call-interactively #'newline-and-indent)))
 
 (defun mistty-send-command ()
@@ -2147,9 +2265,14 @@ In all other cases, this command delegate to `newline-and-indent'."
   have the command prompt and output marked."
   (interactive)
   (if (mistty--should-fallback-to-emacs)
-      (insert "\n")
+      (progn
+        (setq mistty--self-insert-line nil)
+        (insert "\n"))
+
     (deactivate-mark)
     (mistty--require-proc)
+    (mistty--maybe-expand-abbrev-before-newline)
+
     (mistty--enqueue
      mistty--queue
      (mistty--interact send-command (interact)
@@ -2170,13 +2293,17 @@ In all other cases, this command delegate to `newline-and-indent'."
   (let* ((nls (make-string (or n 1) ?\n))
          (nl-seq (concat "\e[200~" nls "\e[201~")))
     (if (mistty--should-fallback-to-emacs)
-        (insert nls)
+        (progn
+          (setq mistty--self-insert-line nil)
+          (insert nls))
 
       (unless mistty-bracketed-paste
+        (setq mistty--self-insert-line nil)
         (user-error "Newlines not supported in this context"))
 
       (mistty--check-major-mode)
       (mistty-before-positional)
+      (mistty--maybe-expand-abbrev-before-newline)
       (mistty--enqueue
        mistty--queue
        (mistty--interact newline (interact)
@@ -2284,16 +2411,17 @@ buffers."
   (mistty--check-major-mode)
   (mistty--require-proc)
   (mistty-log "KEY %s %s" (key-description key) n)
-  (let* ((positional (or positional (mistty-positional-p key))))
+  (let* ((positional (or positional (mistty-positional-p key)))
+         (self-insert (eq this-command 'mistty-self-insert)))
     (mistty--pickup-changes)
     (when (and positional
-               (not (and (eq this-command 'mistty-self-insert)
+               (not (and self-insert
                          (eq last-command 'mistty-self-insert))))
       (mistty-before-positional))
     (mistty--enqueue
      mistty--queue
      (mistty--interact send-key (interact)
-       (when (eq this-command 'mistty-self-insert)
+       (when self-insert
          (unless mistty--self-insert-line
            (setq mistty--self-insert-line
                  (cons (mistty--distance (mistty--bol (point)) (point)) nil)))
@@ -2301,7 +2429,16 @@ buffers."
        (setq mistty-goto-cursor-next-time t)
        (mistty--maybe-add-key-to-undo n key (mistty-cursor))
        (mistty--interact-send interact translated-key)
-       (mistty--interact-done)))))
+       (mistty--interact-done)))
+    (when (and abbrev-mode
+               self-insert
+               (length> translated-key 0)
+               (not (eq ?w (char-syntax
+                            (aref translated-key
+                                  (1- (length translated-key)))))))
+      (mistty--enqueue
+       mistty--queue
+       (mistty--expand-abbrev-interaction 'non-word)))))
 
 (defun mistty-send-C-r (n)
   "Send Control r to the terminal, usually backward history search.
@@ -2454,15 +2591,19 @@ This is meant to be added to `before-change-functions'."
                      (mistty--prompt-click-events p)))
     (_ nil)))
 
-(defun mistty--enqueue-replay (cs)
-  "Add CS to an existing replay interaction or enqueue a new one."
-  (let ((last-interaction (mistty--queue-last-interact mistty--queue)))
+(defun mistty--enqueue-replay (cs &optional prepend)
+  "Add CS to an existing replay interaction or enqueue a new one.
+
+If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
+  (let ((last-interaction (unless prepend
+                            (mistty--queue-last-interact mistty--queue))))
     (unless (and last-interaction
                  (eq 'replay (mistty--interact-type last-interaction))
                  ;; append to existing interaction
                  (mistty--call-interact last-interaction 'replay cs))
       (mistty--enqueue mistty--queue
-                       (mistty--replay-interaction cs)))))
+                       (mistty--replay-interaction cs)
+                       prepend))))
 
 (defun mistty--replay-interaction (cs)
   "Build a `mistty--interact' of type \\='replay to replay CS.
@@ -2959,7 +3100,11 @@ With an argument, clear from the end of the last Nth output."
     (mistty--detect-foreign-overlays 'noschedule)
     (mistty--pre-command-for-undo)
     (when (and mistty--self-insert-line
-               (not (eq this-command 'mistty-self-insert)))
+               (not (eq this-command 'mistty-self-insert))
+               (not (and abbrev-mode
+                         (eq last-command 'mistty-self-insert)
+                         (memq this-command '(mistty-send-command
+                                              mistty-newline)))))
       (setq mistty--self-insert-line nil))
     (setq mistty--old-point (point))))
 
@@ -3154,11 +3299,13 @@ post-command hook."
                    (mistty--pickup-changes)))
          (current-buffer))))
 
-(defun mistty--pickup-changes ()
+(defun mistty--pickup-changes (&optional prepend)
   "Pick up changes made to the terminal zone to replay them.
 
 Not every change is replayable. This function discards unreplayable
 changes.
+
+If PREPEND is non-nil, prepend the replay interaction to `mistty--queue'.
 
 Return non-nil if a change was picked up to be replayed."
   (mistty--cancel-pickup-changes)
@@ -3176,20 +3323,20 @@ Return non-nil if a change was picked up to be replayed."
            ;; We can replay changes normally while on a prompt.
            ;; enqueue-replay takes ownership of CS.
            ((and (mistty--active-prompt) (not mistty--special-prompt))
-             (mistty--enqueue-replay cs))
+             (mistty--enqueue-replay cs prepend))
 
            ;; Create a prompt, if possible, then replay.
            ((and (mistty--changeset-possible-prompt cs)
                  (mistty--changeset-restrict cs (mistty--bol (mistty-cursor))))
             (mistty--realize-possible-prompt (mistty--changeset-possible-prompt cs))
-            (mistty--enqueue-replay cs))
+            (mistty--enqueue-replay cs prepend))
 
            ;; Outside of a prompt, replay is still possible, though
            ;; limited. limited-replay-interaction takes ownership of
            ;; CS and will release it, even if it ends up abandoning
            ;; it.
            (t (mistty--enqueue
-               mistty--queue (mistty--limited-replay-interaction cs)))))))))
+               mistty--queue (mistty--limited-replay-interaction cs) prepend))))))))
 
 (defun mistty--cursor-to-point-interaction ()
   "Build a `mistty--interact' to move the cursor to the point.

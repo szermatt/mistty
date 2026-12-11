@@ -3581,7 +3581,7 @@ Width and height are limited to `mistty-min-terminal-width' and
     (run-hooks 'mistty-left-fullscreen-hook)
     (mistty-log "Left fullscreen mode")))
 
-(defun mistty--update-mode-lines ()
+(defun mistty--update-mode-line ()
   "Update the mode line of the current MisTTY buffer."
   (mistty--check-major-mode)
   (setq mode-line-process
@@ -3600,20 +3600,23 @@ Width and height are limited to `mistty-min-terminal-width' and
                                     (mistty--mode-line-button button :help))))
               'mouse-face (when button 'mode-line-highlight)
               'local-map (mistty--mode-line-button button))
-             ;; Show whether fullscreen map is active
-             (let* ((active (eq 'fullscreen-mode-map (mistty--secondary-mode-map)))
+
+             ;; Show whether fullscreen or prompt map are active.
+             (let* ((map-id (mistty--secondary-mode-map))
                     (tag (cond
-                          (active (mistty--tag 'keyboard))
-                          (mistty--secondary-mode-map-override
-                           (mistty--tag 'keyboard-inactive))
-                          (t ""))))
+                          ((null map-id) "")
+                          ((eq map-id 'fullscreen-mode-map) (mistty--tag 'keyboard))
+                          (t (mistty--tag 'keyboard-inactive)))))
                (when (length> tag 0)
                  (concat
                   " "
                   (propertize
                    tag
                    'help-echo (concat
-                               "Fullscreen keymap is " (if active "active" "inactive") "\nmouse-1: "
+                               (if (eq 'fullscreen-mode-map map-id)
+                                   "Fullscreen"
+                                 "Prompt")
+                               " keymap is active\nmouse-1: "
                                (mistty--mode-line-button 'keyboard :help))
                    'mouse-face 'mode-line-highlight
                    'local-map (mistty--mode-line-button 'keyboard)))))
@@ -4308,7 +4311,7 @@ mode."
   (mistty--check-major-mode)
   (mistty-log "Update secondary mode")
   (mistty--update-secondary-mode-map)
-  (mistty--update-mode-lines)
+  (mistty--update-mode-line)
   (let ((mode (mistty-secondary-mode)))
     (unless (eq mode mistty--last-secondary-mode)
       (setq mistty--last-secondary-mode mode)

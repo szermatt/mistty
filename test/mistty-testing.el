@@ -949,6 +949,7 @@ This is useful after files have changed, such as after checking
                   "mistty-alacritty.el"
                   "mistty-autoloads.el"
                   "mistty-changeset.el"
+                  "mistty-custom.el"
                   "mistty-eterm.el"
                   "mistty-install.el"
                   "mistty-kbd.el"

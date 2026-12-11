@@ -67,11 +67,6 @@
 (defconst mistty-version "2.5.1snapshot"
   "Mistty package version.")
 
-;; Customization:
-(defgroup mistty nil
-  "Shell/Comint alternative with a real terminal."
-  :group 'shell)
-
 (defvar mistty-all-terminal-types '(eterm alacritty)
   "All known terminal types.
 

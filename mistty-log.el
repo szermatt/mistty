@@ -59,13 +59,13 @@ This is also the time the log buffer was created.")
   "Face applied to the headers in the *mistty-log* buffer.
 
 This applies to log entries created by the function `mistty-log'."
-  :group 'mistty)
+  :group 'mistty-log)
 
 (defface mistty-log-message-face nil
   "Face applied to the message in *mistty-log* buffer.
 
 This applies to log entries created by the function `mistty-log'."
-  :group 'mistty)
+  :group 'mistty-log)
 
 (defsubst mistty-log (str &rest args)
   "Format STR with ARGS and add them to the debug log buffer, when enabled.

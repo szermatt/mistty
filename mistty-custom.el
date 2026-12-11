@@ -20,6 +20,42 @@
 
 ;;; Code:
 
+(defgroup mistty nil
+  "Shell/Comint alternative with a real terminal."
+  :group 'shell)
+
+(defgroup mistty-appearance nil
+  "Appearance, faces, and mode-line tags for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-input nil
+  "Keyboard and mouse input options for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-editing nil
+  "Prompt editing, syncing, completion for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-tramp nil
+  "TRAMP and remote directory tracking options for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-alacritty nil
+  "Alacritty terminal backend and module for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-eterm nil
+  "Built-in term.el (eterm) terminal backend for MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-hooks nil
+  "Hooks run by MisTTY."
+  :group 'mistty)
+
+(defgroup mistty-log nil
+  "Troubleshooting MisTTY."
+  :group 'mistty)
+
 (defcustom mistty-set-EMACS nil
   "Whether the EMACS env variable should be set, for Bash 4.3 and older.
 
@@ -52,7 +88,7 @@ For example:
    \\='profile-old-bash)
   (connection-local-set-profiles \\='(:protocol \"docker\")
    \\='profile-old-bash)"
-  :group 'mistty
+  :group 'mistty-eterm
   :type 'boolean)
 
 (defcustom mistty-process-env '("COLORTERM=truecolor")
@@ -84,7 +120,7 @@ when editing.
 
 Note that bash \"> \" is not a continuation prompt, with this
 definition, because it doesn't allow editing what's above."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(list regexp))
 
 (defcustom mistty-allow-tramp-paths t
@@ -97,7 +133,7 @@ URL, using the default method.
 This option doesn't affect hosts configured using
 `mistty-host-to-tramp-path-alist'."
 
-  :group 'mistty
+  :group 'mistty-tramp
   :type '(boolean))
 
 (defcustom mistty-host-to-tramp-path-alist nil
@@ -118,7 +154,7 @@ specific host.
 
 Note that for the ssh method, it's often easier to add the
 configuration option you need to a host to ~/.ssh/config."
-  :group 'mistty
+  :group 'mistty-tramp
   :type '(alist :key-type (string :tag "Host")
                 :value-type (choice (string :tag "TRAMP Path")
                                     (const nil))))
@@ -140,7 +176,7 @@ Valid values are:
 Regardless of this option, you can still toggle between
 `mistty-prompt-map' and `mistty-fullscreen-mode-map' in a buffer using
 `mistty-toggle-keymap'."
-  :group 'mistty
+  :group 'mistty-input
   :type '(choice
           (const :tag "Auto (prompt in prompt mode, fullscreen in fullscreen mode)" auto)
           (const :tag "Always prompt keymap" prompt)
@@ -164,7 +200,7 @@ key sequence.
 
 It's also possible to exit keyboard capture with the mouse, clicking
 anywhere, or programatically by calling `mistty-exit-capture-keyboard'."
-  :group `mistty
+  :group 'mistty-input
   :type 'key)
 
 (defcustom mistty-alacritty-osc52 'only-copy
@@ -196,7 +232,7 @@ terminals created after the option was changed.
 
 This option only works on alacritty terminals. It has no effect on eterm
 terminals."
-  :group 'mistty
+  :group 'mistty-alacritty
   :type '(choice (const :tag "Only Copy" only-copy)
                  (const :tag "Only Paste" only-paste)
                  (const :tag "Copy and Paste" copy-paste)
@@ -222,7 +258,7 @@ terminals created after the option was changed.
 
 This option only works on alacritty terminals. It has no effect on eterm
 terminals."
-  :group 'mistty
+  :group 'mistty-alacritty
   :type '(choice (const :tag "(auto)" nil)
                  (const "alacritty")
                  (const "xterm-256color")
@@ -272,7 +308,7 @@ the terminal buffer.
 
 This option only works on eterm terminals. It has no effect on alacritty
 terminals."
-  :group 'mistty
+  :group 'mistty-eterm
   :type '(alist :key-type string :value-type function))
 
 (declare-function mistty-call-term-mode-hook "mistty")
@@ -297,7 +333,7 @@ operations.
 
 This option only works on eterm terminals. It has no effect on alacritty
 terminals."
-  :group 'mistty
+  :group 'mistty-eterm
   :type 'hook)
 
 (defcustom mistty-shell-command nil
@@ -358,7 +394,7 @@ buffer.
 
 This option is ignored for alacritty terminals."
   :type '(list variable)
-  :group 'mistty)
+  :group 'mistty-eterm)
 
 (defcustom mistty-positional-keys "\t\C-d\C-w\C-t\C-k\C-y"
   "Set of control characters that are defined as positional.
@@ -373,7 +409,7 @@ appear on this list.
 MisTTY moves the cursor to the point and before sending a
 positional key to the terminal."
   :type '(string)
-  :group 'mistty)
+  :group 'mistty-editing)
 
 (declare-function mistty-fringe-mode "mistty")
 (defcustom mistty-fringe-enabled t
@@ -386,7 +422,7 @@ differently from modifications made inside of the synced region.
 This can also be turned on and off on a per-buffer basis using
 `mistty-fringe-mode'."
   :type '(boolean)
-  :group 'mistty
+  :group 'mistty-appearance
   :set (lambda (sym val)
          (set sym val)
          (dolist (buf (buffer-list))
@@ -404,7 +440,7 @@ spaces, such as the indentation spaces fish adds.
 It also prevents the buffer from entering the right prompt or empty
 lines at the end of the buffer."
   :type '(boolean)
-  :group 'mistty)
+  :group 'mistty-editing)
 
 (defcustom mistty-buffer-name '("mistty" mistty-buffer-name-user mistty-buffer-name-host)
   "Name for MisTTY buffers.
@@ -440,7 +476,7 @@ face is used as well in such case.
 
 You can turn this off completely by setting
 `mistty-fringe-enabled'."
-  :group 'mistty)
+  :group 'mistty-appearance)
 
 (defface mistty-cursor-face
   '((((type graphic))
@@ -453,7 +489,7 @@ You can turn this off completely by setting
 
 This face is used by `mistty-cursor-mode' to show the position of
 the terminal cursor in the buffer."
-  :group 'mistty)
+  :group 'mistty-appearance)
 
 (defcustom mistty-buffer-maximum-size 8192
   "The maximum size in lines for MisTTY buffers.
@@ -474,7 +510,7 @@ cursor.
 
 Vertical moves are turned on when a regexp on this list matches
 the beginning of the terminal zone."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(list regexp))
 
 (define-obsolete-variable-alias
@@ -504,7 +540,7 @@ While the forbid edit mode is active, the status mode line shows
 of the buffer as long as one of these regexps matches. By
 default, this means that arrow keys are sent directly to the
 terminal."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(list regexp))
 
 (defcustom mistty-detect-foreign-overlays t
@@ -523,7 +559,7 @@ auto-detection of long-running commands doesn't work for you.
 
 You might have to turn MisTTY on and off manually with
  `mistty-report-long-running-command'."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(boolean))
 
 (defcustom mistty-foreign-overlay-properties
@@ -553,7 +589,7 @@ it to be detected by MisTTY out of the boy, you might set the
 overlay property \\='mistty-long-runnning-command t. This avoids
 having to call `mistty-long-runnning-command'."
   :type '(list symbol)
-  :group 'mistty)
+  :group 'mistty-editing)
 
 (defcustom mistty-wrap-capf-functions t
   "Make `completion-at-point' functions work nice with autosuggestions.
@@ -579,7 +615,7 @@ the resulting behavior is saner.
 
 Turn if off if you don't use a shell with autosuggestions and are
 annoyed by this difference."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(boolean))
 
 (defcustom mistty-simulate-self-insert-command nil
@@ -604,7 +640,7 @@ This option turns on the simulation of `self-insert-command' and
 their pre and post hooks being called whenever that hook is
 called. This is implemented by the function
 `mistty-simulate-self-insert-command'."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(boolean))
 
 (defcustom mistty-at-end 'kill-buffer-and-window
@@ -663,7 +699,7 @@ replaces newlines with.
 
 A semicolon, the default, looks good for many shells but might look out
 of place for some languages."
-  :group 'mistty
+  :group 'mistty-editing
   :type 'string)
 
 (defcustom mistty-default-terminal-size nil
@@ -714,7 +750,7 @@ was typed.
 
 See also `mistty-bracketed-paste-default', which controls how commands
 are handled that are not on this list."
-  :group 'mistty
+  :group 'mistty-editing
   :type '(alist :key-type function :value-type boolean))
 
 (defcustom mistty-bracketed-paste-default nil
@@ -738,7 +774,7 @@ Note that no matter the value of this option, bracketed paste will not
 be used if the application doesn't support it even if this option is t.
 Also, bracketed paste will be used if the inserted string contains
 newlines or other control characters even if this option is nil."
-  :group 'mistty
+  :group 'mistty-editing
   :type 'boolean)
 
 (defcustom mistty-allow-mouse-reporting t
@@ -750,7 +786,7 @@ on the terminal if that application requests it.
 Set this to nil if you don't want to send mouse information by default.
 Users can still enable it on a case-by-case basis by clicking on the
 mouse in the mode line or calling the command `mistty-toggle-mouse'."
-  :group 'mistty
+  :group 'mistty-input
   :type 'boolean)
 
 (defcustom mistty-allow-mwheel-support t
@@ -765,7 +801,7 @@ instead of forwarding wheel events to the terminal.
 
 This option has no effect if mouse reporting is disabled by
 `mistty-allow-mouse-reporting'."
-  :group 'mistty
+  :group 'mistty-input
   :type 'boolean)
 
 (defcustom mistty-allow-click-to-move nil
@@ -785,7 +821,7 @@ disabled.
 
 Set this to nil if you only want to use the arrow key to move the cursor
 in prompt mode."
-  :group 'mistty
+  :group 'mistty-input
   :type '(choice
           (const :tag "Never" nil)
           (const :tag "When enabled through OSC 133" osc133)
@@ -868,7 +904,7 @@ tags to the capabilities of your display and font.
 
 Define your own themes to mistty-tag-alist-alist before selecting them
 here."
-  :group 'mistty
+  :group 'mistty-appearance
   :require 'mistty
   :type `(choice ,@(mapcar (lambda (elt) `(const ,(car elt)))
                            mistty-tag-alist-alist)
@@ -877,8 +913,7 @@ here."
                   :match-alternatives
                   ((lambda (val)
                      (and (symbolp val)
-                          (assq val mistty-tag-alist-alist))))))
-  :group 'mistty)
+                          (assq val mistty-tag-alist-alist)))))))
 
 (defcustom mistty-backlog-size 0
   "Log entries to track when logging is disabled.
@@ -888,7 +923,7 @@ by `mistty-start-log' when logging is enabled.
 
 Setting this value allows turning on logging once something wrong
 has happened."
-  :group 'mistty
+  :group 'mistty-log
   :type '(integer))
 
 (defcustom mistty-log-max-backtrace-length 2400
@@ -896,7 +931,7 @@ has happened."
 
 Backtraces that are longer than this value are truncated by
 `mistty-log-error'."
-  :group 'mistty
+  :group 'mistty-log
   :type 'integer)
 
 ;;;###autoload
@@ -908,7 +943,7 @@ It should be a writable directory that's on `load-path'.
 
 It defaults to the directory where `mistty-install.el' is stored, if it
 is writable, otherwise `user-emacs-directory'."
-  :group 'mistty
+  :group 'mistty-alacritty
   :type 'directory)
 
 ;;;###autoload
@@ -922,7 +957,7 @@ end of a successful command.
 
 With this option set, the buffer is displayed right away and kept around
 for the user to kill."
-  :group 'mistty
+  :group 'mistty-alacritty
   :type 'boolean)
 
 (defcustom mistty-prompt-opened-hook nil
@@ -931,7 +966,7 @@ for the user to kill."
 This hook is called with the MisTTY buffer as current buffer and with
 point at the beginning of the prompt. Note that the prompt might still
 be empty at the time this hook is called."
-  :group 'mistty
+  :group 'mistty-hooks
   :type 'hook)
 
 (defcustom mistty-command-started-hook nil
@@ -940,7 +975,7 @@ be empty at the time this hook is called."
 This hook is called with the MisTTY buffer as current buffer. It takes
 one argument, CMDLINE, which is either nil or the command string sent by
 the shell via OSC 133 (through cmdline_url)."
-  :group 'mistty
+  :group 'mistty-hooks
   :type 'hook)
 
 (declare-function mistty-notify-command-finished "mistty")
@@ -958,7 +993,7 @@ that is, at the end of the output (if there is any).
 details about the command.
 
 Note that there might already be a prompt open afterwards."
-  :group 'mistty
+  :group 'mistty-hooks
   :type 'hook)
 
 (defcustom mistty-secondary-mode-changed-hook nil
@@ -967,7 +1002,7 @@ Note that there might already be a prompt open afterwards."
 This hook is called with the MisTTY buffer as current buffer. It takes
 one argument, the new secondary mode. See `mistty-secondary-mode' for
 the list of possible values."
-  :group 'mistty
+  :group 'mistty-hooks
   :type 'hook)
 
 (when (eval-when-compile (>= emacs-major-version 30))

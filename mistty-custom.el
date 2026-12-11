@@ -804,7 +804,7 @@ This option has no effect if mouse reporting is disabled by
   :group 'mistty-input
   :type 'boolean)
 
-(defcustom mistty-allow-click-to-move nil
+(defcustom mistty-allow-click-to-move 'osc133
   "Allow using clicks, when available, to move the cursor on the prompt.
 
 If set to \\='osc133, MisTTY sends clicks instead of the arrow keys to

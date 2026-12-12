@@ -6,8 +6,12 @@
 [![MELPA Stable](https://stable.melpa.org/packages/mistty-badge.svg)](https://stable.melpa.org/#/mistty)
 
 **MisTTY** is a terminal application for Emacs 29.1 and up that allows
-editing prompts using Emacs commands, like in the `shell` command, but
-in a full-featured, modern terminal, with support for, among others:
+using Emacs commands, like `yank`, `yank-pop`, `hippie-completion`,
+`completion-at-point` or `abbrev-mode` inside of the terminal, inside
+and outside of prompts.
+
+This is also a full-featured, modern terminal, with support for, among
+others:
 
 - 24bit colors
 - hyperlinks with OSC 8
@@ -29,15 +33,21 @@ in a full-featured, modern terminal, with support for, among others:
 for details.
 
 In that buffer you can move around freely and run any Emacs command
-you want - until you press TAB and end up with the native completion
-or notice the shell autosuggestions. With MisTTY you have access to
-both Emacs and the shell commands and editing tools. Like `comint`,
-MisTTY supports [remote shells with
+you want. This may feel a lot like `comint` or the line mode of other
+terminals - until you press TAB and end up with the native completion
+or notice the shell autosuggestions.
+
+With MisTTY you have access to Emacs and shell or terminal app
+features at the same time.
+
+Like `comint`, MisTTY supports [remote shells with
 TRAMP](https://mistty.readthedocs.io/en/latest/usage.html#tramp).
 
 Additionally, commands that take over the entire screen, such as
-`less` or `vi` also work, temporarily taking over the terminal zone
-and keyboard.
+`less` or `vi` also work, temporarily taking over the terminal zone.
+In that mode, support for Emacs commands is more limited: you can
+still use `yank` or the different completions at point, but you cannot
+do a search-and-replace.
 
 MisTTY works well with Bash and ZSH, but it is especially well suited
 to running [Fish](https://fishshell.com). With Fish, you get
@@ -47,14 +57,13 @@ can be configured to support
 all that](https://mistty.readthedocs.io/en/latest/shells.html)
 
 Special configuration isn't absolutely needed, as MisTTY tries to
-support supports any command-line programs with a prompt in a
-reasonable way, like python or ipython.
+support supports any terminal application in a reasonable way.
 
-It is, however, possible that a shell or prompt command confuses it,
+It is, however, possible that a terminal application confuses it,
 especially advanced ones. In such a case, please consider [turning on
-OSC133 support in the
-command](https://mistty.readthedocs.io/en/latest/usage.html#osc133)
-and [filing a bug report](
+OSC133
+support](https://mistty.readthedocs.io/en/latest/usage.html#osc133),
+if it is a command-line tool, and/or [filing a bug report](
 https://mistty.readthedocs.io/en/latest/contrib.html#reporting-issues).
 
 ![screen grab](https://github.com/szermatt/mistty/blob/master/screengrab.gif?raw=true)
@@ -70,8 +79,8 @@ and has [support for modern terminal
 extensions](https://alacritty.org/misc-alacritty-escapes.html).
 
 MisTTY goes beyond plain terminal emulation in Emacs to provide a
-convenient tools for command-line editing. It does its best to make as
-much of Emacs editing capabilities available while on a prompt.
+convenient tools for inserting and editing text on the terminal. It
+does its best to make as much of Emacs editing capabilities available.
 
 This idea is similar to `coterm`, which offers the same switch between
 full-screen and line mode.
@@ -80,7 +89,7 @@ full-screen and line mode.
 MisTTY. In that mode, Emacs movements commands are available. However,
 Emacs commands that modify the buffer, aren't available to edit the
 command line. In contrast, MisTTY allows Emacs to navigate to and edit
-the whole buffer, then replays changes made to the command-line.
+the whole buffer, then replays changes.
 
 Other terminal emulators are available for Emacs, such as `vterm` and
 `ghostty`, which do terminal emulation well, but don't offer the deep
@@ -142,7 +151,7 @@ in `mistty-prompt-map`. For example:
 ```
 
 Also, unless the shell you're using does it automatically, you might
-also need to configure your shell to send out directory tracking
+also want to configure your shell to send out directory tracking
 information. For more details, see [Directory
 Tracking](https://mistty.readthedocs.io/en/latest/usage.html#directory-tracking).
 

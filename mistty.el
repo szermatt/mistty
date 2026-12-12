@@ -480,9 +480,6 @@ to decide whether it's OK to kill the buffer.")
 
 When non-nil, tracking window size change is disabled.")
 
-(defvar-local mistty--can-move-vertically nil
-  "If non-nil, vertical moves are allowed.")
-
 (defvar-local mistty--pickup-changes-timer nil
   "Idle timer that will call `mistty--pickup-changes'.")
 
@@ -1032,7 +1029,7 @@ VAL can be either:
 - \\='motion, report all mouse events."
   (when (and (null val)
              (when-let* ((prompt (mistty--active-prompt)))
-               (mistty--prompt-click-events prompt)))
+               (eq 'click (mistty--prompt-movement-type prompt))))
     ;; Mouse reporting cannot go lower than click as long as there is
     ;; an active prompt with click-events enabled.
     (setq val 'click))
@@ -1743,9 +1740,14 @@ Also updates prompt and point."
         ;; mistty--set-sync-mark might have changed prompt-beg; update.
         (setq prompt-beg (marker-position mistty-sync-marker))
         (setf (mistty--prompt-realized prompt) t)
+        (when (and (null (mistty--prompt-movement-type prompt))
+                   (mistty--check-can-move-vertically-regexps))
+          (mistty-log "Can move vertically ON for prompt #%s"
+                      (mistty--prompt-input-id prompt))
+          (setf (mistty--prompt-movement-type prompt) 'vertical))
         (setq update-secondary-mode t
               prompt-opened t))
-      (when (and (mistty--prompt-click-events prompt)
+      (when (and (eq 'click (mistty--prompt-movement-type prompt))
                  (null mistty--mouse-reporting-requested))
         (mistty--request-mouse-reporting 'click)
         (setq update-secondary-mode t))
@@ -1760,13 +1762,6 @@ Also updates prompt and point."
 
       (when prompt-opened
         (mistty--run-hook-at prompt-beg mistty-prompt-opened-hook))))
-
-  (let ((v (and (mistty--active-prompt)
-                (not (mistty--can-click-to-move-p))
-                (mistty--can-move-vertically-p))))
-    (unless (eq v mistty--can-move-vertically)
-      (mistty-log "Can move vertically: %s" v)
-      (setq mistty--can-move-vertically v)))
 
   ;; Turn mistty-special-prompt on or off
   (let ((special-prompt (mistty--match-special-prompt-regexp-p)))
@@ -2037,16 +2032,17 @@ cursor to be considered."
             (setq match t))))
       match)))
 
-(defun mistty--can-move-vertically-p ()
+(defun mistty--check-can-move-vertically-regexps ()
   "Check whether vertical movements are allowed, return either nil or t.
 
 Does not update `mistty--can-move-vertically'."
   (save-excursion
     (goto-char mistty-sync-marker)
-    (catch 'mistty-end-loop
+    (cl-block nil
       (dolist (regexp mistty-move-vertically-regexps)
         (when (search-forward-regexp regexp (pos-eol) 'noerror)
-          (throw 'mistty-end-loop t)))
+          (cl-return t)))
+
       nil)))
 
 (defun mistty--maybe-truncate-when-idle ()
@@ -2173,7 +2169,7 @@ Returns the list of closed realized prompts, in chronological order."
                         prompt-end)
             (when (eq 'regexp (mistty--prompt-source prompt))
               (mistty--term-end-regexp-prompt mistty--term))
-            (when (mistty--prompt-click-events prompt)
+            (when (eq 'click (mistty--prompt-movement-type prompt))
               (mistty--request-mouse-reporting
                (mistty--term-mouse-reporting mistty--term))
               (mistty--update-secondary-mode))
@@ -2581,17 +2577,16 @@ This is meant to be added to `before-change-functions'."
         (mistty--inhibit-undo
          (mistty--changeset-mark-region cs beg end old-end))))))
 
-(defun mistty--can-click-to-move-p ()
-  "Check whether clicking can be used to move the cursor."
+(defun mistty--can-click-to-move-p (prompt)
+  "Check whether clicking can be used to move the cursor in PROMPT."
   (pcase mistty-allow-click-to-move
     ('always (or mistty--mouse-reporting-requested
-                 (when-let* ((p (mistty--active-prompt)))
-                   (mistty--prompt-click-events p))))
-    ('osc133 (when-let* ((p (mistty--active-prompt)))
-                     (mistty--prompt-click-events p)))
+                 (eq 'click (mistty--prompt-movement-type prompt))))
+    ('osc133 (eq 'click (mistty--prompt-movement-type prompt)))
+
     (_ nil)))
 
-(defun mistty--enqueue-replay (cs &optional prepend)
+(defun mistty--enqueue-replay (term prompt cs &optional prepend)
   "Add CS to an existing replay interaction or enqueue a new one.
 
 If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
@@ -2602,11 +2597,11 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
                  ;; append to existing interaction
                  (mistty--call-interact last-interaction 'replay cs))
       (mistty--enqueue mistty--queue
-                       (mistty--replay-interaction cs)
+                       (mistty--replay-interaction term prompt cs)
                        prepend))))
 
-(defun mistty--replay-interaction (cs)
-  "Build a `mistty--interact' of type \\='replay to replay CS.
+(defun mistty--replay-interaction (term prompt cs)
+  "Build a `mistty--interact' of type \\='replay to replay CS in PROMPT.
 
   If CS is empty, it is released immediately and this function returns nil
   instead of a interaction.
@@ -2623,7 +2618,6 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
         ;; created, not when it is run
         (modifications (mistty--changeset-modifications cs))
         (calling-buffer (current-buffer))
-        (term mistty--term)
         beg old-end trailing-ws-to-delete target
         backstage lower-limit upper-limit
         orig-beg content old-length waiting-for-last-change
@@ -2728,7 +2722,7 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
              (delete-lines))
 
            (mistty--move-cursor-interact-fragment
-            interact term target #'after-move-to-target))
+            interact term prompt target #'after-move-to-target))
 
          (after-move-to-target ()
            (mistty--update-backstage)
@@ -2895,7 +2889,8 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
                          (not (eq 'replay (mistty--interact-type next))))
                  (mistty--enqueue
                   mistty--queue
-                  (mistty--cursor-to-point-interaction) 'prepend))))
+                  (mistty--cursor-to-point-interaction term prompt)
+                  'prepend))))
            (mistty--interact-done))
 
          ;; Handles (mistty--call-interact)
@@ -3066,8 +3061,8 @@ left (negative)."
       nil
     `((repeat ,(abs direction) ,(if (< direction 0) '(left) '(right))))))
 
-(defun mistty--move-vertically-seq (direction can-move-vertically)
-  "Return a replay sequence to move vertically.
+(defun mistty--move-vertically-seq (direction prompt)
+  "Return a replay sequence to move vertically in PROMPT.
 
 The absolute value of DIRECTION specifies the number of lines
 to move and the sign specifies whether to go down (positive) or
@@ -3077,13 +3072,14 @@ If CAN-MOVE-VERTICALLY is non-nil, issue up/down keystrokes, otherwise use
 left/right, beginning-of-line and end-of-line."
   (if (zerop direction)
       nil
+    (let ((vertical (eq 'vertical (mistty--prompt-movement-type prompt))))
     `((repeat
       ,(abs direction)
       ,(cond
-        ((and can-move-vertically (< direction 0)) '(up))
-        ((and can-move-vertically (> direction 0)) '(down))
+        ((and vertical (< direction 0)) '(up))
+        ((and vertical (> direction 0)) '(down))
         ((< direction 0) '(bol left))
-        (t '(eol right)))))))
+        (t '(eol right))))))))
 
 (defun mistty-clear (n)
   "Clear the MisTTY buffer until the end of the last output.
@@ -3266,14 +3262,17 @@ post-command hook."
         ;; CUA rectangle mode, so we check here, too.
         (mistty--inhibit-set 'region nil 'noschedule))
       (unless (mistty--pickup-changes)
-        (when (and point-moved
-                   (>= (point) mistty-sync-marker)
-                   (mistty--active-prompt)
-                   (process-live-p mistty-proc)
-                   (not mistty--inhibit)
-                   (not mistty--special-prompt)
-                   (mistty--queue-empty-p mistty--queue))
-          (mistty--enqueue mistty--queue (mistty--cursor-to-point-interaction))))
+        (when-let* ((term mistty--term)
+                    (prompt (mistty--active-prompt)))
+          (when (and point-moved
+                     (>= (point) mistty-sync-marker)
+                     (process-live-p mistty-proc)
+                     (not mistty--inhibit)
+                     (not mistty--special-prompt)
+                     (mistty--queue-empty-p mistty--queue))
+            (mistty--enqueue mistty--queue
+                             (mistty--cursor-to-point-interaction
+                              term prompt)))))
       (mistty--refresh))))
 
 (defun mistty--release-all-changesets ()
@@ -3323,13 +3322,13 @@ Return non-nil if a change was picked up to be replayed."
            ;; We can replay changes normally while on a prompt.
            ;; enqueue-replay takes ownership of CS.
            ((and (mistty--active-prompt) (not mistty--special-prompt))
-             (mistty--enqueue-replay cs prepend))
+             (mistty--enqueue-replay mistty--term (mistty--active-prompt) cs prepend))
 
            ;; Create a prompt, if possible, then replay.
            ((and (mistty--changeset-possible-prompt cs)
                  (mistty--changeset-restrict cs (mistty--bol (mistty-cursor))))
             (mistty--realize-possible-prompt (mistty--changeset-possible-prompt cs))
-            (mistty--enqueue-replay cs prepend))
+            (mistty--enqueue-replay mistty--term (mistty--active-prompt) cs prepend))
 
            ;; Outside of a prompt, replay is still possible, though
            ;; limited. limited-replay-interaction takes ownership of
@@ -3338,11 +3337,11 @@ Return non-nil if a change was picked up to be replayed."
            (t (mistty--enqueue
                mistty--queue (mistty--limited-replay-interaction cs) prepend))))))))
 
-(defun mistty--cursor-to-point-interaction ()
-  "Build a `mistty--interact' to move the cursor to the point.
+(defun mistty--cursor-to-point-interaction (term prompt)
+  "Build a `mistty--interact' to move the cursor to the point on TERM in PROMPT.
 
 Return an interact or nil, if there is noting to do."
-  (let ((term mistty--term) interact target backstage)
+  (let (interact target backstage)
     (cl-labels
         ((should-move-to-point ()
            (cond
@@ -3376,7 +3375,7 @@ Return an interact or nil, if there is noting to do."
                          (mistty--cap-at-blank-end target)))
 
            (mistty--move-cursor-interact-fragment
-            interact term target #'done-moving))
+            interact term prompt target #'done-moving))
 
          (done-moving ()
            (mistty--update-backstage)
@@ -3395,8 +3394,8 @@ Return an interact or nil, if there is noting to do."
 
         interact))))
 
-(defun mistty--move-cursor-interact-fragment (interact term target done-moving)
-  "Attempt to move cursor as part of interact INTERACT in TERM.
+(defun mistty--move-cursor-interact-fragment (interact term prompt target done-moving)
+  "Attempt to move cursor as part of interact INTERACT for TERM in PROMPT.
 
 This function attempts to move the cursor to TARGET then switches the
 interact to DONE-MOVING, whether moving succeeded or not.
@@ -3405,124 +3404,121 @@ The current buffer must be the backstage buffer and TARGET must be a
 valid marker within that buffer.
 
 INTERACT is the calling interaction. TERM is the current terminal."
-  (let* ((calling-buffer (mistty--interact-initial-buf interact)))
-    (cl-labels
-        ((start () ;; entry point
-           (mistty-log "move-cursor: %s -> %s"
-                       (point) (marker-position target))
+  (cl-labels
+      ((start () ;; entry point
+         (mistty-log "move-cursor: %s -> %s"
+                     (point) (marker-position target))
 
-           (let ((initial-distance (mistty--distance (point) target)))
-             (when (zerop initial-distance)
-               (mistty-log "move-cursor: already there")
-               (funcall done-moving))
+         (let ((initial-distance (mistty--distance (point) target)))
+           (when (zerop initial-distance)
+             (mistty-log "move-cursor: already there")
+             (funcall done-moving))
 
-             (when (mistty--with-live-buffer calling-buffer
-                     (mistty--can-click-to-move-p))
-               (when-let* ((click-seq (mistty--term-click-on term target (point-min))))
-                 (mistty-log "move-cursor: %s -> %s with click"
-                             (point) (marker-position target))
-                 (mistty--interact-send interact click-seq)
-                 (mistty--interact-wait-for-output-then
-                  done-moving
-                  :pred (reduced-distance initial-distance)))))
+           (when (mistty--can-click-to-move-p prompt)
+             (when-let* ((click-seq (mistty--term-click-on term target (point-min))))
+               (mistty-log "move-cursor: %s -> %s with click"
+                           (point) (marker-position target))
+               (mistty--interact-send interact click-seq)
+               (mistty--interact-wait-for-output-then
+                done-moving
+                :pred (reduced-distance initial-distance)))))
 
-           ;; move vertically
+         ;; move vertically
+         (when (memq (mistty--prompt-movement-type prompt) '(nil vertical))
            (let* ((distance (mistty--vertical-distance (point) target))
-                  (can-move-vertically (mistty--with-live-buffer calling-buffer
-                                         mistty--can-move-vertically))
-                  (replay-seq (mistty--move-vertically-seq
-                               distance can-move-vertically)))
+                  (replay-seq (mistty--move-vertically-seq distance prompt)))
              (when replay-seq
-               (mistty-log "move-cursor: (1/2) %s -> %s lines: %s (can-move-vertically=%s)"
-                           (point) (marker-position target) distance can-move-vertically)
+               (mistty-log "move-cursor: (1/2) %s -> %s lines: %s (movement-type=%s)"
+                           (point) (marker-position target) distance
+                           (mistty--prompt-movement-type prompt))
                (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
                (mistty--interact-wait-for-output-then
                 #'move-horizontally
                 :pred (at-target #'mistty--vertical-distance
-                                 :overshoot (not can-move-vertically))
-                :on-timeout done-moving)))
+                                 :overshoot (null (mistty--prompt-movement-type prompt)))
+                :on-timeout done-moving))))
 
-           (move-horizontally))
+         (move-horizontally))
 
-         (move-horizontally ()
-           (let ((distance (mistty--distance (point) target)))
-             (mistty-log "move-cursor: (2/2) %s -> %s distance: %s"
-                         (point) (marker-position target) distance)
-             (when-let* ((replay-seq (mistty--move-horizontally-seq distance)))
-               (mistty--interact-send
-                interact (mistty--translate-replay-seq term replay-seq))
-               (mistty--interact-wait-for-output-then
-                #'maybe-move-more-carefully
-                :pred (at-target #'mistty--distance)
-                :stable-pred
-                (lambda ()
-                  ;; If the cursor stops moving and we're not at the
-                  ;; target yet try to move more carefully in
-                  ;; move-slowly instead of waiting longer and timing
-                  ;; out.
-                  t))))
-
-           (funcall done-moving))
-
-         (maybe-move-more-carefully ()
-           (let ((distance (mistty--distance (point) target)))
-             (when (zerop distance)
-               (funcall done-moving))
-             (if (< distance 0)
-                 (move-left)
-               (move-right))))
-
-         (move-right ()
-           (move-carefully #'move-right '(right) '>))
-
-         (move-left ()
-           (move-carefully #'move-left '(left) '<))
-
-         (move-carefully (self seq cmp-func)
-           (let ((distance (mistty--distance (point) target))
-                 (start-pos (point)))
-             (unless (funcall cmp-func distance 0)
-               (funcall done-moving))
-
-             (mistty-log "move-cursor: %s %s -> %s distance: %s"
-                         seq (point) (marker-position target) distance)
+       (move-horizontally ()
+         (let ((distance (mistty--distance (point) target)))
+           (mistty-log "move-cursor: (2/2) %s -> %s distance: %s"
+                       (point) (marker-position target) distance)
+           (when-let* ((replay-seq (mistty--move-horizontally-seq distance)))
              (mistty--interact-send
-              interact (mistty--translate-replay-seq term seq))
+              interact (mistty--translate-replay-seq term replay-seq))
              (mistty--interact-wait-for-output-then
-              self
-              :pred (lambda ()
-                      (mistty--update-backstage)
-                      ;; Not using distance in case a whitespace has
-                      ;; been mistakenly marked with mistty-skip. It's
-                      ;; enough that the cursor moved.
-                      (funcall cmp-func (point) start-pos))
-              :on-timeout done-moving))
+              #'maybe-move-more-carefully
+              :pred (at-target #'mistty--distance)
+              :stable-pred
+              (lambda ()
+                ;; If the cursor stops moving and we're not at the
+                ;; target yet try to move more carefully in
+                ;; move-slowly instead of waiting longer and timing
+                ;; out.
+                t))))
 
-           (funcall done-moving))
+         (funcall done-moving))
 
-         ;; Return a predicate that becomes true once point is at target.
-         ;;
-         ;; If OVERSHOOT is set, allow overshooting, otherwise the
-         ;; point must be exactly at distance 0 from the target.
-         (at-target (distance-func &key overshoot)
-           (let ((cmp-func (cond
-                              ((not overshoot) '=)
-                              ((> (point) target) '<=)
-                              (t '>=))))
-             (lambda ()
-               (mistty--update-backstage)
-               (funcall cmp-func 0
-                        (funcall distance-func (point) target)))))
+       (maybe-move-more-carefully ()
+         (let ((distance (mistty--distance (point) target)))
+           (when (zerop distance)
+             (funcall done-moving))
+           (if (< distance 0)
+               (move-left)
+             (move-right))))
 
-         ;; Return a predicate that becomes true once the distance to
-         ;; target is less than initial-distance.
-         (reduced-distance (initial-distance)
+       (move-right ()
+         (move-carefully #'move-right '(right) '>))
+
+       (move-left ()
+         (move-carefully #'move-left '(left) '<))
+
+       (move-carefully (self seq cmp-func)
+         (let ((distance (mistty--distance (point) target))
+               (start-pos (point)))
+           (unless (funcall cmp-func distance 0)
+             (funcall done-moving))
+
+           (mistty-log "move-cursor: %s %s -> %s distance: %s"
+                       seq (point) (marker-position target) distance)
+           (mistty--interact-send
+            interact (mistty--translate-replay-seq term seq))
+           (mistty--interact-wait-for-output-then
+            self
+            :pred (lambda ()
+                    (mistty--update-backstage)
+                    ;; Not using distance in case a whitespace has
+                    ;; been mistakenly marked with mistty-skip. It's
+                    ;; enough that the cursor moved.
+                    (funcall cmp-func (point) start-pos))
+            :on-timeout done-moving))
+
+         (funcall done-moving))
+
+       ;; Return a predicate that becomes true once point is at target.
+       ;;
+       ;; If OVERSHOOT is set, allow overshooting, otherwise the
+       ;; point must be exactly at distance 0 from the target.
+       (at-target (distance-func &key overshoot)
+         (let ((cmp-func (cond
+                          ((not overshoot) '=)
+                          ((> (point) target) '<=)
+                          (t '>=))))
            (lambda ()
              (mistty--update-backstage)
-             (< (abs (mistty--distance (point) target))
-                (abs initial-distance)))))
+             (funcall cmp-func 0
+                      (funcall distance-func (point) target)))))
 
-      (start))))
+       ;; Return a predicate that becomes true once the distance to
+       ;; target is less than initial-distance.
+       (reduced-distance (initial-distance)
+         (lambda ()
+           (mistty--update-backstage)
+           (< (abs (mistty--distance (point) target))
+              (abs initial-distance)))))
+
+    (start)))
 
 (defun mistty--same-pos-ignoring-skipped (posa posb)
   "Return non-nil if POSA and POSB are the same, skipped spaces.
@@ -3876,7 +3872,8 @@ prompts."
                   (not (= cursor (point))))
          (mistty--enqueue
           mistty--queue
-          (mistty--cursor-to-point-interaction)
+          (mistty--cursor-to-point-interaction
+           mistty--term (mistty--active-prompt))
           'prepend))
        (mistty--interact-done)))))
 
@@ -3923,8 +3920,10 @@ can later be created with `mistty--realize-possible-prompt'."
               (eobp))))
 
           ;; Possible prompt at cursor
-          (mistty--make-prompt
-           :source 'regexp :start scrolline :end (1+ scrolline))
+          (mistty--make-prompt :source 'regexp
+                               :start scrolline
+                               :end (1+ scrolline)
+                               :movement-type 'horizontal)
 
         ;; No possible prompt at cursor. Remember we checked this
         ;; position and rejected it

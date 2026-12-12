@@ -9421,36 +9421,39 @@ preexec_functions+=(osc133_preexec)
                                 (window-point winb)))))))
 
 (mistty-deftest mistty-can-click-to-move-p-default (:type alacritty)
-  (let ((mistty-allow-click-to-move 'always))
-    (should-not (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move 'osc133))
-    (should-not (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move nil))
-    (should-not (mistty--can-click-to-move-p))))
+  (let ((prompt (mistty--active-prompt)))
+    (let ((mistty-allow-click-to-move 'always))
+      (should-not (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move 'osc133))
+      (should-not (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move nil))
+      (should-not (mistty--can-click-to-move-p prompt)))))
 
 (mistty-deftest mistty-can-click-to-move-p-with-mouse-reporting (:type alacritty)
   (mistty-send-text "printf '\\e[?1000h'")
   (mistty-send-and-wait-for-prompt)
-  (let ((mistty-allow-click-to-move 'always))
-    (should (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move 'osc133))
-    (should-not (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move nil))
-    (should-not (mistty--can-click-to-move-p))))
+  (let ((prompt (mistty--active-prompt)))
+    (let ((mistty-allow-click-to-move 'always))
+      (should (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move 'osc133))
+      (should-not (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move nil))
+      (should-not (mistty--can-click-to-move-p prompt)))))
 
 (mistty-deftest mistty-can-click-to-move-p-with-osc (:type alacritty :shell fish)
   ;; fish 4 enable OSC with click_events=1
-  (let ((mistty-allow-click-to-move 'always))
-    (should (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move 'osc133))
-    (should (mistty--can-click-to-move-p)))
-  (let ((mistty-allow-click-to-move nil))
-    (should-not (mistty--can-click-to-move-p))))
+  (let ((prompt (mistty--active-prompt)))
+    (let ((mistty-allow-click-to-move 'always))
+      (should (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move 'osc133))
+      (should (mistty--can-click-to-move-p prompt)))
+    (let ((mistty-allow-click-to-move nil))
+      (should-not (mistty--can-click-to-move-p prompt)))))
 
 (mistty-deftest mistty-test-reconcile-with-click-to-move
     (:type alacritty :shell fish)
   (let ((mistty-allow-click-to-move 'osc133))
-    (should (mistty--can-click-to-move-p))
+    (should (mistty--can-click-to-move-p (mistty--active-prompt)))
     (mistty-send-text "for i in a b c\necho $i\nend")
     (mistty-run-command
      (goto-char (point-min))
@@ -9470,7 +9473,7 @@ preexec_functions+=(osc133_preexec)
 (mistty-deftest mistty-test-cursor-to-point-with-click-to-move
     (:type alacritty :shell fish)
   (let ((mistty-allow-click-to-move 'osc133))
-    (should (mistty--can-click-to-move-p))
+    (should (mistty--can-click-to-move-p (mistty--active-prompt)))
     (mistty-send-text "for i in a b c\necho $i\nend")
     (mistty-run-command
      (goto-char (point-min))
@@ -9562,7 +9565,7 @@ preexec_functions+=(osc133_preexec)
 (mistty-deftest mistty-test-cursor-to-point-on-prompt-with-click-to-move
     (:type alacritty :shell fish)
   (let ((mistty-allow-click-to-move 'osc133))
-    (should (mistty--can-click-to-move-p))
+    (should (mistty--can-click-to-move-p (mistty--active-prompt)))
     (mistty-send-text "echo hello")
     (mistty-run-command
      (goto-char (point-min)))
@@ -9618,28 +9621,40 @@ preexec_functions+=(osc133_preexec)
       (should (equal cursor-before (mistty-cursor))))))
 
 (mistty-deftest mistty-test-cursor-to-point-can-move-vertically
-    (:type all :shell fish)
+    (:type all :shell ((zsh "bindkey '^[[A' up-line; bindkey '^[[B' down-line;")))
   (let ((mistty-move-vertically-regexps '("^\\$ ")))
-    (mistty-send-text "for i in a b c\necho $i\nend")
-    (should mistty--can-move-vertically)
+     ;; open a new prompt to refresh prompt settings
+    (mistty-send-and-wait-for-prompt)
+
+    (should (equal 'vertical (mistty--prompt-movement-type (mistty--active-prompt))))
+    (mistty-send-text "for i in a b c; do")
+    (mistty-newline)
+    (mistty-send-text "  echo $i")
+    (mistty-newline)
+    (mistty-send-text "done")
+
+
     ;; Move up
     (mistty-run-command
      (goto-char (point-min))
      (search-forward "echo $"))
     (mistty-wait-for-output :str "echo $" :cursor-at-end t)
-    (should (equal (concat "$ for i in a b c\n"
-                           "      echo $<>i\n"
-                           "  end\n")
-                   (mistty-test-content :trim nil :show (mistty-cursor))))
+    (should (equal (concat "$\n"
+                           "$ for i in a b c; do\n"
+                           "  echo $<>i\n"
+                           "done")
+                   (mistty-test-content :show (mistty-cursor))))
+
     ;; Move down
     (mistty-run-command
      (goto-char (point-min))
-     (search-forward "en"))
-    (mistty-wait-for-output :str "en" :cursor-at-end t)
-    (should (equal (concat "$ for i in a b c\n"
-                           "      echo $i\n"
-                           "  en<>d\n")
-                   (mistty-test-content :trim nil :show (mistty-cursor))))))
+     (search-forward "don"))
+    (mistty-wait-for-output :str "don" :cursor-at-end t)
+    (should (equal (concat "$\n"
+                           "$ for i in a b c; do\n"
+                           "  echo $i\n"
+                           "don<>e")
+                   (mistty-test-content :show (mistty-cursor))))))
 
 (mistty-deftest mistty-test-app-cursor (:type alacritty)
   (should (equal "\e[A" (mistty--term-translate-key mistty--term (kbd "<up>"))))

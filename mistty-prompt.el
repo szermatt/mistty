@@ -32,7 +32,8 @@
 ;;
 ;; Use (mistty--register-prompt) to create and register new prompts.
 (cl-defstruct (mistty--prompt
-               (:constructor mistty--make-prompt))
+               (:constructor mistty--make-prompt)
+               (:copier nil))
   input-id
 
   ;; prompt source:
@@ -62,9 +63,11 @@
   ;; The command executed, as reported by the shell (OSC 133)
   cmdline
 
-  ;; If non-nil click_events=1 was passed to OSC 133 A. That is, click
-  ;; SGR events can be sent to move the cursor or select option.
-  click-events)
+  ;; nil - move left and right, including through lines, possibly using C-a and C-e
+  ;; 'horizontal - move only left and right, including through lines
+  ;; 'vertical - move left, right, up, or down
+  ;; 'click - to move, emit clicks in SGR formats with terminal coordinates
+  movement-type)
 
 (defun mistty--prompt-contains (prompt scrolline)
   "Return non-nil if SCROLLINE is inside of PROMPT."

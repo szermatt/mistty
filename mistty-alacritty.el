@@ -802,13 +802,15 @@ CURSOR-MARKER is updated to the cursor position."
                                (mistty--prompt-end prompt)
                                cmdline))
                  (when-let* ((val (plist-get args-plist :click-events)))
-                   (setf (mistty--prompt-click-events prompt) val)
-                   (mistty-log "Updated %s prompt #%s [%s-%s] :click-events %S"
-                               (mistty--prompt-source prompt)
-                               (mistty--prompt-input-id prompt)
-                               (mistty--prompt-start prompt)
-                               (mistty--prompt-end prompt)
-                               val))))
+                   ;; TODO: extend module to support other movement-type values
+                   (when val
+                     (setf (mistty--prompt-movement-type prompt) 'click)
+                     (mistty-log "Updated %s prompt #%s [%s-%s] :movement-type click"
+                                 (mistty--prompt-source prompt)
+                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-start prompt)
+                                 (mistty--prompt-end prompt)
+                                 val)))))
 
               (`(command-finished . ,_)
                (push ev forwarded-events))

@@ -1584,9 +1584,38 @@ Starting with version 4.0.0, Fish sends out codes A, C and D
 automatically, but you still need to send out B at the end of your
 prompt.
 
-`OSC 133;A ST' should be sent just before the start of a prompt,
-usually from a precmd function. Sending out this code allows MisTTY to
-know that user input is expected.
+`OSC 133;A[;<options>] ST' should be sent just before the start of a
+prompt, usually from a precmd function. Sending out this code allows
+MisTTY to know that user input is expected.
+
+`OSC 133;A' supports semicolon-separated options that customize how
+MisTTY moves the cursor on the prompt:
+
+
+@itemize -
+
+@item 
+@code{click_events=1}: Kitty extension indicating that the shell accepts
+SGR mouse click events to position the cursor on the prompt (if allowed
+by the customization option @code{mistty-allow-click-to-move}.)
+
+@item 
+@code{special_key=1}: Kitty extension instructing MisTTY to move the
+cursor left and right, including across lines, by sending
+@code{\e[1;1u} (left) and @code{\e[1u} (right) instead of the key sequences
+for the arrow keys.
+
+@item 
+@code{cl=line}: Move left and right on one line only.
+
+@item 
+@code{cl=m}: Move left and right across multiple lines using arrow keys
+only.
+
+@item 
+@code{cl=v} or @code{cl=w}: Move vertically across lines using up and down
+arrow keys, in addition to left and right.
+@end itemize
 
 `OSC 133;B ST' should be sent just after having written the prompt, to
 signal the start of user input. It should be sent out at the very end

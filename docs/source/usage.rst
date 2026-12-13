@@ -1244,7 +1244,6 @@ commands such as `beginning-of-line` or `imenu` are aware of where
 user input starts. This can be done independently of sending out the
 other codes.
 
-
 .. code-block:: bash
    :caption: OSC 133 B code for bash
 
@@ -1266,9 +1265,20 @@ other codes.
    end
 
 
-*OSC 133;C ST* should be sent just before executing the command,
-usually from a preexec function. Sending out this code allows MisTTY
+*OSC 133; C[;<options>] ST* should be sent just before executing a
+command. Sending out this code allows MisTTY
 to know where the prompt ends.
+
+The supported options are
+  - `cmdline=<str>` which sets the command line executed by the shell
+    encoded as with `printf %q` on bah
+  - `cmdline_url=<str>` which encodes the same command line using
+    percent encoding
+
+The reported command-line is made available to
+`mistty-command-finished-hook` and `imenu`. They're not otherwise
+required for MisTTY operations, but are nice to have, especially if
+your shell sends them by default, like `fish` does.
 
 .. index::
    pair: variable; mistty-notify-on-command-finished

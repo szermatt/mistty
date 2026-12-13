@@ -30,7 +30,11 @@
          (home (file-name-directory "/")))
     (mistty-with-test-buffer (:cd (concat tramp-prefix home) :type alacritty)
       (mistty-tramp-test-shell-start
-       tramp-prefix (format "%s,tramp:%s" emacs-version tramp-version)))))
+       tramp-prefix (format "%s,tramp:%s" emacs-version tramp-version))
+
+      (mistty-send-string "echo $TERM")
+      (should (member (mistty-send-and-capture-command-output)
+                      '("alacritty" "xterm-256color"))))))
 
 (ert-deftest mistty-tramp-test-shell-start/eterm ()
   (let* ((tramp-methods (mistty-test-tramp-methods))
@@ -41,7 +45,10 @@
        tramp-prefix
        (format
         "%s,term:%s,tramp:%s"
-        emacs-version term-protocol-version tramp-version)))))
+        emacs-version term-protocol-version tramp-version))
+      (mistty-send-string "echo $TERM")
+      (should (member (mistty-send-and-capture-command-output)
+                      '("eterm" "eterm-color"))))))
 
 (defun mistty-tramp-test-shell-start (tramp-prefix inside-emacs)
   (should (equal (concat tramp-prefix "/")

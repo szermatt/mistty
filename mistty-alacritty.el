@@ -36,6 +36,7 @@
 (require 'color) ; used in module
 
 (defvar explicit-shell-file-name) ;; defined in shell
+(defvar tramp-terminal-type) ;; defined in tramp
 
 ;;; Code:
 
@@ -459,7 +460,7 @@ if [ $1 = .. ]; then shift; fi; exec \"$@\""
 This is controlled by the custom variable `mistty-alacritty-term-name'"
   (cond
    (mistty-alacritty-term-name mistty-alacritty-term-name)
-   ((shell-command-to-string "infocmp alacritty") "alacritty")
+   ((shell-command-to-string "infocmp alacritty >/dev/null 2>&1") "alacritty")
    (t "xterm-256color")))
 
 (defconst mistty--term-alacritty-buf-name " **mistty render**")
@@ -562,11 +563,15 @@ REPORT-FOCUS control reporting of focus in/out events."
          (vterm (mistty-alacritty--make-vterm width height))
          (program (car command))
          (args (cdr command))
+         (terminal-type (mistty-alacritty--TERM))
+         (tramp-terminal-type terminal-type)
          (process-environment
           (append
            (with-connection-local-variables mistty-process-env)
-           (list (concat "TERM=" (mistty-alacritty--TERM))
-                 (concat "INSIDE_EMACS=" emacs-version))
+           ;; Let TRAMP set TERM for remote dir.
+           (unless (file-remote-p default-directory)
+             (list (concat "TERM=" terminal-type)))
+           (list (concat "INSIDE_EMACS=" emacs-version))
            (if (with-connection-local-variables mistty-set-EMACS)
                (cons (format "EMACS=%s" emacs-version)
                      process-environment)

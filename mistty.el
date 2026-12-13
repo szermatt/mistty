@@ -3051,7 +3051,7 @@ characters, unless the command that created the changeset is in
       `((paste ,str))
     `(,(mistty--untabify str))))
 
-(defun mistty--move-horizontally-seq (direction)
+(defun mistty--move-horizontally-seq (direction prompt)
   "Return a replay sequence to move horizontally.
 
 The absolute value of DIRECTION specifies the number of character
@@ -3059,27 +3059,34 @@ to move and the sign specifies whether to go right (positive) or
 left (negative)."
   (if (zerop direction)
       nil
-    `((repeat ,(abs direction) ,(if (< direction 0) '(left) '(right))))))
+    (let ((one-step (if (< direction 0)
+                        (or (mistty--prompt-left-key prompt) 'left)
+                      (or (mistty--prompt-right-key prompt) 'right)))
+          (step-count (abs direction)))
+      (if (= 1 step-count)
+          (list one-step)
+        `((repeat
+           ,(abs direction)
+           (,one-step)))))))
 
-(defun mistty--move-vertically-seq (direction prompt)
+(defun mistty--move-vertically-seq (direction vertical)
   "Return a replay sequence to move vertically in PROMPT.
 
 The absolute value of DIRECTION specifies the number of lines
 to move and the sign specifies whether to go down (positive) or
 up (negative).
 
-If CAN-MOVE-VERTICALLY is non-nil, issue up/down keystrokes, otherwise use
+If VERTICAL is non-nil, issue up/down keystrokes, otherwise use
 left/right, beginning-of-line and end-of-line."
   (if (zerop direction)
       nil
-    (let ((vertical (eq 'vertical (mistty--prompt-movement-type prompt))))
     `((repeat
-      ,(abs direction)
-      ,(cond
-        ((and vertical (< direction 0)) '(up))
-        ((and vertical (> direction 0)) '(down))
-        ((< direction 0) '(bol left))
-        (t '(eol right))))))))
+       ,(abs direction)
+       ,(cond
+         ((and vertical (< direction 0)) '(up))
+         ((and vertical (> direction 0)) '(down))
+         ((< direction 0) '(bol left))
+         (t '(eol right)))))))
 
 (defun mistty-clear (n)
   "Clear the MisTTY buffer until the end of the last output.
@@ -3423,20 +3430,32 @@ INTERACT is the calling interaction. TERM is the current terminal."
                 done-moving
                 :pred (reduced-distance initial-distance)))))
 
-         ;; move vertically
-         (when (memq (mistty--prompt-movement-type prompt) '(nil vertical))
-           (let* ((distance (mistty--vertical-distance (point) target))
-                  (replay-seq (mistty--move-vertically-seq distance prompt)))
-             (when replay-seq
-               (mistty-log "move-cursor: (1/2) %s -> %s lines: %s (movement-type=%s)"
-                           (point) (marker-position target) distance
-                           (mistty--prompt-movement-type prompt))
-               (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
-               (mistty--interact-wait-for-output-then
-                #'move-horizontally
-                :pred (at-target #'mistty--vertical-distance
-                                 :overshoot (null (mistty--prompt-movement-type prompt)))
-                :on-timeout done-moving))))
+         ;; move vertically if possible
+         (pcase (or (mistty--prompt-movement-type prompt) 'default)
+           ('line
+            ;; Cannot move vertically; just go as far as possible
+            ;; while staying on the current line
+            (let ((distance (mistty--vertical-distance (point) target)))
+               (cond
+                ((> distance 0)
+                 (move-marker target (mistty--eol (point))))
+                ((< distance 0)
+                 (move-marker target (mistty--bol (point)))))))
+
+           ((or 'default 'click 'vertical)
+             (let* ((vertical (eq 'vertical (mistty--prompt-movement-type prompt)))
+                    (distance (mistty--vertical-distance (point) target))
+                    (replay-seq (mistty--move-vertically-seq distance vertical)))
+               (when replay-seq
+                 (mistty-log "move-cursor: (1/2) %s -> %s lines: %s (movement-type=%s)"
+                             (point) (marker-position target) distance
+                             (mistty--prompt-movement-type prompt))
+                 (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
+                 (mistty--interact-wait-for-output-then
+                  #'move-horizontally
+                  :pred (at-target #'mistty--vertical-distance
+                                   :overshoot (not vertical))
+                  :on-timeout done-moving)))))
 
          (move-horizontally))
 
@@ -3444,7 +3463,7 @@ INTERACT is the calling interaction. TERM is the current terminal."
          (let ((distance (mistty--distance (point) target)))
            (mistty-log "move-cursor: (2/2) %s -> %s distance: %s"
                        (point) (marker-position target) distance)
-           (when-let* ((replay-seq (mistty--move-horizontally-seq distance)))
+           (when-let* ((replay-seq (mistty--move-horizontally-seq distance prompt)))
              (mistty--interact-send
               interact (mistty--translate-replay-seq term replay-seq))
              (mistty--interact-wait-for-output-then
@@ -3469,10 +3488,14 @@ INTERACT is the calling interaction. TERM is the current terminal."
              (move-right))))
 
        (move-right ()
-         (move-carefully #'move-right '(right) '>))
+         (move-carefully #'move-right
+                         (mistty--move-horizontally-seq 1 prompt)
+                         '>))
 
        (move-left ()
-         (move-carefully #'move-left '(left) '<))
+         (move-carefully #'move-left
+                         (mistty--move-horizontally-seq -1 prompt)
+                         '<))
 
        (move-carefully (self seq cmp-func)
          (let ((distance (mistty--distance (point) target))
@@ -3923,7 +3946,7 @@ can later be created with `mistty--realize-possible-prompt'."
           (mistty--make-prompt :source 'regexp
                                :start scrolline
                                :end (1+ scrolline)
-                               :movement-type 'horizontal)
+                               :movement-type 'line)
 
         ;; No possible prompt at cursor. Remember we checked this
         ;; position and rejected it

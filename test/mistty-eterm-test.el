@@ -349,3 +349,62 @@
                      (command-finished nil 2)
                      (command-finished nil 2))
                    (nreverse (mistty--term-eterm-events mistty--eterm))))))
+
+(ert-deftest mistty-eterm-osc133-movement-type ()
+  (ert-with-test-buffer ()
+    (let ((cell (mistty--make-prompt-cell)))
+      (setq mistty--eterm (mistty--make-term-eterm
+                           :buf (current-buffer)
+                           :prompt-cell cell))
+      ;; click_events=1 is ignored on eterm
+      (mistty-osc133 "133" "A;click_events=1")
+      (let ((p (mistty--get-prompt cell)))
+        (should (equal 'osc133 (mistty--prompt-source p)))
+        (should (null (mistty--prompt-movement-type p)))
+        (should (null (mistty--prompt-left-key p)))
+        (should (null (mistty--prompt-right-key p))))
+
+      ;; special_key=1 sets multiline and left/right keys (and beats cl=v)
+      (mistty-osc133 "133" "A;click_events=1;special_key=1;cl=v")
+      (let ((p (mistty--get-prompt cell)))
+        (should (equal 'multiline (mistty--prompt-movement-type p)))
+        (should (equal "\e[1;1u" (mistty--prompt-left-key p)))
+        (should (equal "\e[1u" (mistty--prompt-right-key p))))
+
+      ;; bracketed-paste merging into an existing osc133 prompt preserves options
+      (mistty--register-prompt 'bracketed-paste (mistty--scrolline-at-point))
+      (let ((p (mistty--get-prompt cell)))
+        (should (equal 'osc133 (mistty--prompt-source p)))
+        (should (equal 'multiline (mistty--prompt-movement-type p)))
+        (should (equal "\e[1;1u" (mistty--prompt-left-key p)))
+        (should (equal "\e[1u" (mistty--prompt-right-key p))))
+
+      ;; cl=line, cl=m, cl=v, cl=w, unknown, and reset
+      (mistty-osc133 "133" "A;cl=line")
+      (let ((p (mistty--get-prompt cell)))
+        (should (equal 'line (mistty--prompt-movement-type p)))
+        (should (null (mistty--prompt-left-key p)))
+        (should (null (mistty--prompt-right-key p))))
+
+      (mistty-osc133 "133" "A;aid=123;cl=m")
+      (should (equal 'multiline (mistty--prompt-movement-type (mistty--get-prompt cell))))
+
+      (mistty-osc133 "133" "A;cl=v")
+      (should (equal 'vertical (mistty--prompt-movement-type (mistty--get-prompt cell))))
+
+      (mistty-osc133 "133" "A;cl=w")
+      (should (equal 'vertical (mistty--prompt-movement-type (mistty--get-prompt cell))))
+
+      (mistty-osc133 "133" "A;cl=unknown")
+      (should (null (mistty--prompt-movement-type (mistty--get-prompt cell))))
+
+      ;; osc133 merging into an earlier bracketed-paste prompt sets movement options
+      (insert "\n")
+      (mistty--end-prompt 'osc133 (mistty--scrolline-at-point))
+      (mistty--register-prompt 'bracketed-paste (mistty--scrolline-at-point))
+      (mistty-osc133 "133" "A;special_key=1")
+      (let ((p (mistty--get-prompt cell)))
+        (should (equal 'osc133 (mistty--prompt-source p)))
+        (should (equal 'multiline (mistty--prompt-movement-type p)))
+        (should (equal "\e[1;1u" (mistty--prompt-left-key p)))
+        (should (equal "\e[1u" (mistty--prompt-right-key p)))))))

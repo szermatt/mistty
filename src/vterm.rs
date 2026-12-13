@@ -1592,8 +1592,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 
     /// OSC 133 A
     fn prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
-        self.prompt_detector
-            .osc133_prompt_start(self.vterm, args.get("click_events") == Some("1"));
+        self.prompt_detector.osc133_prompt_start(self.vterm, args);
     }
 
     /// OSC 133 B

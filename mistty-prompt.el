@@ -64,10 +64,17 @@
   cmdline
 
   ;; nil - move left and right, including through lines, possibly using C-a and C-e
-  ;; 'horizontal - move only left and right, including through lines
+  ;; 'line - move left and right, on a single line
+  ;; 'multiline - move left and right, including through lines
   ;; 'vertical - move left, right, up, or down
   ;; 'click - to move, emit clicks in SGR formats with terminal coordinates
-  movement-type)
+  movement-type
+
+  ;; Terminal sequence to send to move left. Defaults to the left arrow.
+  left-key
+
+  ;; Terminal sequence to send to move right. Defaults to the right arrow.
+  right-key)
 
 (defun mistty--prompt-contains (prompt scrolline)
   "Return non-nil if SCROLLINE is inside of PROMPT."

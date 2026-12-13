@@ -6,6 +6,7 @@ use alacritty_terminal::{
         TermMode,
         cell::{Cell, Flags},
     },
+    vte::ansi,
 };
 use emacs::{IntoLisp, Result, Value};
 
@@ -21,10 +22,16 @@ emacs::use_symbols! {
     update_prompt_sym => "update-prompt"
     command_finished_sym => "command-finished"
     bracketed_paste_sym => "bracketed-paste"
-    colon_end_sym => ":end"
-    colon_user_input_start_sym => ":user-input-start"
-    colon_cmdline_sym => ":cmdline"
-    colon_click_events_sym => ":click-events"
+    line_sym => "line"
+    multiline_sym => "multiline"
+    vertical_sym => "vertical"
+    click_sym => "click"
+    colon_end => ":end"
+    colon_user_input_start => ":user-input-start"
+    colon_cmdline => ":cmdline"
+    colon_movement_type => ":movement-type"
+    colon_left_key => ":left-key"
+    colon_right_key => ":right-key"
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -46,6 +53,17 @@ pub(crate) enum PromptChange {
     /// prompt, now ended.
     CommandFinished(Option<u8>, Scrolline),
 }
+#[derive(PartialEq, Eq, Debug, Copy, Clone)]
+pub(crate) enum MovementType {
+    /// move left and right, on a single line
+    Line,
+    /// move left and right, including through lines
+    Multiline,
+    /// move left, right, up, or down
+    Vertical,
+    /// to move the cursor, emit SGR click with terminal coordinates
+    Click,
+}
 
 #[derive(PartialEq, Eq, Debug, Default)]
 pub(crate) struct PromptOptions {
@@ -55,8 +73,14 @@ pub(crate) struct PromptOptions {
     /// The final command-line, as reported by the shell.
     pub(crate) cmdline: Option<String>,
 
-    /// Value of the click_events option passed to prompt start (A).
-    pub(crate) click_events: bool,
+    /// Movement type requested by the shell for this prompt.
+    pub(crate) movement_type: Option<MovementType>,
+
+    /// Sequence to send to the app for moving left
+    pub(crate) left_key: Option<String>,
+
+    /// Sequence to send to the app for moving right
+    pub(crate) right_key: Option<String>,
 }
 
 impl PromptOptions {
@@ -71,8 +95,14 @@ impl PromptOptions {
         if other.cmdline.is_some() {
             self.cmdline = other.cmdline.clone();
         }
-        if other.click_events {
-            self.click_events = true;
+        if other.movement_type.is_some() {
+            self.movement_type = other.movement_type;
+        }
+        if other.left_key.is_some() {
+            self.left_key = other.left_key.clone();
+        }
+        if other.right_key.is_some() {
+            self.right_key = other.right_key.clone();
         }
     }
 }
@@ -89,22 +119,44 @@ impl<'e> IntoLisp<'e> for &PromptOptions {
             append_fn,
             (
                 if let Some((scrolline, col)) = &self.user_input_start {
-                    env.list((colon_user_input_start_sym, env.cons(scrolline, col.0)?))?
+                    env.list((colon_user_input_start, env.cons(scrolline, col.0)?))?
                 } else {
                     nil
                 },
                 if let Some(cmdline) = &self.cmdline {
-                    env.list((colon_cmdline_sym, cmdline))?
+                    env.list((colon_cmdline, cmdline))?
                 } else {
                     nil
                 },
-                if self.click_events {
-                    env.list((colon_click_events_sym, true))?
+                if let Some(movement_type) = &self.movement_type {
+                    env.list((colon_movement_type, *movement_type))?
+                } else {
+                    nil
+                },
+                if let Some(left_key) = &self.left_key {
+                    env.list((colon_left_key, left_key))?
+                } else {
+                    nil
+                },
+                if let Some(right_key) = &self.right_key {
+                    env.list((colon_right_key, right_key))?
                 } else {
                     nil
                 },
             ),
         )
+    }
+}
+
+impl<'e> IntoLisp<'e> for MovementType {
+    fn into_lisp(self, env: &'e emacs::Env) -> Result<Value<'e>> {
+        Ok(match self {
+            MovementType::Line => line_sym,
+            MovementType::Multiline => multiline_sym,
+            MovementType::Vertical => vertical_sym,
+            MovementType::Click => click_sym,
+        }
+        .bind(env))
     }
 }
 
@@ -332,17 +384,44 @@ impl PromptDetector {
         }
     }
 
-    pub(crate) fn osc133_prompt_start(&mut self, vterm: &mut VTerm, click_events: bool) {
+    pub(crate) fn osc133_prompt_start(&mut self, vterm: &mut VTerm, args: ansi::KeyValueArgs<'_>) {
         if vterm.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
         let start = vterm.scrolline_at_cursor();
         self.report_prompt(vterm, PromptSource::Osc133, start);
-        if click_events {
+        if Some("1") == args.get("click_events") {
+            // kitty extension, from https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
+            // click_events=2 is not supported here
             self.update_prompt(PromptOptions {
-                click_events,
+                movement_type: Some(MovementType::Click),
                 ..PromptOptions::default()
             });
+        } else if Some("1") == args.get("special_key") {
+            // also a kitty extension
+            self.update_prompt(PromptOptions {
+                movement_type: Some(MovementType::Multiline),
+                right_key: Some("\x1b[1u".to_string()),
+                left_key: Some("\x1b[1;1u".to_string()),
+                ..PromptOptions::default()
+            });
+        } else {
+            // From https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md
+            match args.get("cl") {
+                Some("line") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Line),
+                    ..PromptOptions::default()
+                }),
+                Some("m") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    ..PromptOptions::default()
+                }),
+                Some("v") | Some("w") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                }),
+                _ => {}
+            }
         }
     }
 
@@ -890,7 +969,7 @@ mod tests {
             .expect("should have current prompt");
         assert_eq!(prompt.source, PromptSource::Osc133);
         assert_eq!(prompt.start, Scrolline(0));
-        assert!(prompt.options.click_events);
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
         assert_eq!(
             prompt.options.user_input_start,
             Some((Scrolline(0), Column(2)))
@@ -900,7 +979,7 @@ mod tests {
             vec![
                 PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
                 PromptChange::Update(PromptOptions {
-                    click_events: true,
+                    movement_type: Some(MovementType::Click),
                     ..PromptOptions::default()
                 }),
                 PromptChange::Update(PromptOptions {
@@ -933,36 +1012,187 @@ mod tests {
 
         // new prompt
         fixture.process_bytes(b"\x1b]133;A;click_events=1\x07$ ");
-        assert!(
+        assert_eq!(
+            Some(MovementType::Click),
             fixture
                 .processor
                 .current_prompt()
                 .unwrap()
                 .options
-                .click_events
+                .movement_type
         );
 
         // Replacing unended prompt on a new line with one without click_events
         fixture.process_bytes(b"\r\n\x1b]133;A\x07$ ");
-        assert!(
-            !fixture
+        assert_eq!(
+            None,
+            fixture
                 .processor
                 .current_prompt()
                 .unwrap()
                 .options
-                .click_events
+                .movement_type
         );
 
         // Starting a prompt with click_events=0 on a new line
         fixture.process_bytes(b"\r\n\x1b]133;A;click_events=0\x07$ ");
-        assert!(
-            !fixture
+        assert_eq!(
+            None,
+            fixture
                 .processor
                 .current_prompt()
                 .unwrap()
                 .options
-                .click_events
+                .movement_type
         );
+    }
+
+    #[test]
+    fn detect_osc133_special_key() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b]133;A;special_key=1\x07$ \x1b]133;B\x07");
+
+        let prompt = fixture
+            .processor
+            .current_prompt()
+            .expect("should have current prompt");
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Multiline));
+        assert_eq!(prompt.options.left_key.as_deref(), Some("\x1b[1;1u"));
+        assert_eq!(prompt.options.right_key.as_deref(), Some("\x1b[1u"));
+        assert_eq!(
+            prompt.options.user_input_start,
+            Some((Scrolline(0), Column(2)))
+        );
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    left_key: Some("\x1b[1;1u".to_string()),
+                    right_key: Some("\x1b[1u".to_string()),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_line() {
+        let mut fixture = Fixture::setup();
+
+        fixture.process_bytes(b"\x1b]133;A;cl=line\x07$ ");
+        assert_eq!(
+            Some(MovementType::Line),
+            fixture
+                .processor
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Line),
+                    ..PromptOptions::default()
+                }),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_multiline() {
+        let mut fixture = Fixture::setup();
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=m\x07$ ");
+        assert_eq!(
+            Some(MovementType::Multiline),
+            fixture
+                .processor
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(1)),
+                PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    ..PromptOptions::default()
+                }),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_vertical() {
+        let mut fixture = Fixture::setup();
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=v\x07$ ");
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(1)),
+                PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                }),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_w() {
+        let mut fixture = Fixture::setup();
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=w\x07$ ");
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(1)),
+                PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                }),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_ignore_unsupported_cl() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=unknown\x07$ ");
+        assert_eq!(
+            None,
+            fixture
+                .processor
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+    }
+
+    #[test]
+    fn detect_osc133_movement_type_prefer_click() {
+        let mut fixture = Fixture::setup();
+
+        // click_events=1 takes precedence over special_key=1 and cl=v
+        fixture.process_bytes(b"\x1b]133;A;click_events=1;special_key=1;cl=v\x07$ ");
+        let prompt = fixture.processor.current_prompt().unwrap();
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
+        assert_eq!(prompt.options.left_key, None);
+        assert_eq!(prompt.options.right_key, None);
     }
 
     #[test]
@@ -1200,7 +1430,7 @@ mod tests {
         fixture.process_bytes(b"one\r\n");
         fixture.process_bytes(b"> ");
 
-        detector.osc133_prompt_start(&mut fixture.vterm, false);
+        detector.report_prompt(&mut fixture.vterm, PromptSource::Osc133, Scrolline(1));
         assert_eq!(
             vec![PromptChange::Start(PromptSource::Osc133, Scrolline(1))],
             detector.collect()
@@ -1233,7 +1463,7 @@ mod tests {
         let mut fixture = Fixture::setup();
         let mut detector = PromptDetector::new();
 
-        detector.osc133_prompt_start(&mut fixture.vterm, false);
+        detector.report_prompt(&mut fixture.vterm, PromptSource::Osc133, Scrolline(0));
         assert_eq!(
             vec![PromptChange::Start(PromptSource::Osc133, Scrolline(0))],
             detector.collect()

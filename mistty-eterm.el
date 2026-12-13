@@ -1385,7 +1385,8 @@ Detected prompts can be found in `mistty-prompt'."
      (mistty--accum-ctx-push-down ctx str))))
 
 
-(cl-defun mistty--register-prompt (source start &key end text user-input-start)
+(cl-defun mistty--register-prompt (source start &key end text user-input-start
+                                          movement-type left-key right-key)
   "Create and register a new prompt or merge it with the current one.
 
 This function also logs the new or updated prompt.
@@ -1395,6 +1396,8 @@ START is the scrolline of the prompt start position.
 END is nil or the scrolline of the prompt end position.
 TEXT is the prompt text.
 USER-INPUT-START is (cons scrolline pos) of the start of user input.
+MOVEMENT-TYPE is the prompt movement type symbol, or nil.
+LEFT-KEY and RIGHT-KEY are terminal sequences for moving left and right.
 
 Return the new prompt or the modified p prompt. In either case,
 this is the same as what's returned by `mistty--prompt' after this call."
@@ -1405,7 +1408,10 @@ this is the same as what's returned by `mistty--prompt' after this call."
                  :start start
                  :end end
                  :text text
-                 :user-input-start user-input-start))
+                 :user-input-start user-input-start
+                 :movement-type movement-type
+                 :left-key left-key
+                 :right-key right-key))
          (overlap (and p (mistty--prompt-overlaps p other))))
     (if overlap
         (mistty--prompt-merge-from p other)
@@ -1413,7 +1419,7 @@ this is the same as what's returned by `mistty--prompt' after this call."
       ;; Register the new prompt
       (setq p other)
       (mistty--set-prompt cell p))
-    (mistty-log "%s %s prompt #%s [%s-%s]%s%s"
+    (mistty-log "%s %s prompt #%s [%s-%s]%s%s%s%s%s"
                 (if overlap "Updated" "Detected")
                 (mistty--prompt-source p)
                 (mistty--prompt-input-id p)
@@ -1422,7 +1428,13 @@ this is the same as what's returned by `mistty--prompt' after this call."
                 (if-let* ((text (mistty--prompt-text p)))
                   (format " :text %S" text) "")
                 (if-let* ((s (mistty--prompt-user-input-start p)))
-                  (format " :user-input-start %S" s) ""))))
+                  (format " :user-input-start %S" s) "")
+                (if-let* ((mt (mistty--prompt-movement-type p)))
+                  (format " :movement-type %s" mt) "")
+                (if-let* ((k (mistty--prompt-left-key p)))
+                  (format " :left-key %S" k) "")
+                (if-let* ((k (mistty--prompt-right-key p)))
+                  (format " :right-key %S" k) ""))))
 
 
 (defun mistty--end-prompt (source end)
@@ -1507,13 +1519,33 @@ P input-id slot is not modified."
   ;; User-input-start is provided explicitly. Always use the
   ;; latest value.
   (when-let* ((s (mistty--prompt-user-input-start other)))
-    (setf (mistty--prompt-user-input-start p) s)))
+    (setf (mistty--prompt-user-input-start p) s))
+
+  ;; Movement options come from OSC 133; overwrite when merging an
+  ;; OSC 133 prompt or when OTHER specifies a movement-type.
+  (when (or (eq 'osc133 (mistty--prompt-source other))
+            (mistty--prompt-movement-type other))
+    (setf (mistty--prompt-movement-type p) (mistty--prompt-movement-type other))
+    (setf (mistty--prompt-left-key p) (mistty--prompt-left-key other))
+    (setf (mistty--prompt-right-key p) (mistty--prompt-right-key other))))
+
+(defun mistty--osc133-parse-args (osc-seq)
+  "Parse semicolon-separated key=value arguments from OSC-SEQ.
+
+OSC-SEQ starts with the subcode character (e.g. \"A;cl=v;aid=123\").
+Return an alist of (KEY . VALUE) string pairs."
+  (when (and (length> osc-seq 1) (eq ?\; (aref osc-seq 1)))
+    (let (args)
+      (dolist (part (split-string (substring osc-seq 2) ";" t))
+        (when (string-match "\\`\\([^=]+\\)=\\(.*\\)\\'" part)
+          (push (cons (match-string 1 part) (match-string 2 part)) args)))
+      (nreverse args))))
 
 (defun mistty-osc133 (_ osc-seq)
   "Handle OSC 133 codes.
 
 OSC-SEQ contains the subcode followed optionally by a semi-colon and
-arguments (ignored).
+arguments.
 
 MisTTY supports code A-D:
 
@@ -1530,7 +1562,26 @@ Everything else is ignored."
       (pcase command-char
         (?A ;; start a new command
          ;; Overwrite any other prompt source.
-         (mistty--register-prompt 'osc133 (mistty--scrolline-at-point)))
+         (let* ((args (mistty--osc133-parse-args osc-seq))
+                (movement-type nil)
+                (left-key nil)
+                (right-key nil))
+           ;; eterm does not support clicks, so click_events is ignored.
+           (cond
+            ((equal "1" (cdr (assoc "special_key" args)))
+             (setq movement-type 'multiline
+                   left-key "\e[1;1u"
+                   right-key "\e[1u"))
+            (t
+             (pcase (cdr (assoc "cl" args))
+               ("line" (setq movement-type 'line))
+               ("m" (setq movement-type 'multiline))
+               ((or "v" "w") (setq movement-type 'vertical)))))
+           (mistty--register-prompt
+            'osc133 (mistty--scrolline-at-point)
+            :movement-type movement-type
+            :left-key left-key
+            :right-key right-key)))
 
         (?B ;; end of prompt/start of user input
          (when-let* ((prompt (mistty--get-prompt cell)))

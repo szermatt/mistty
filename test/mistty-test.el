@@ -9621,7 +9621,9 @@ preexec_functions+=(osc133_preexec)
       (should (equal cursor-before (mistty-cursor))))))
 
 (mistty-deftest mistty-test-cursor-to-point-can-move-vertically
-    (:type all :shell ((zsh "bindkey '^[[A' up-line; bindkey '^[[B' down-line;")))
+    (:type all :shell ((zsh "
+bindkey '^[[A' up-line
+bindkey '^[[B' down-line")))
   (let ((mistty-move-vertically-regexps '("^\\$ ")))
      ;; open a new prompt to refresh prompt settings
     (mistty-send-and-wait-for-prompt)
@@ -9634,7 +9636,7 @@ preexec_functions+=(osc133_preexec)
     (mistty-send-text "done")
 
 
-    ;; Move up
+    ;; move up
     (mistty-run-command
      (goto-char (point-min))
      (search-forward "echo $"))
@@ -9645,7 +9647,7 @@ preexec_functions+=(osc133_preexec)
                            "done")
                    (mistty-test-content :show (mistty-cursor))))
 
-    ;; Move down
+    ;; move down
     (mistty-run-command
      (goto-char (point-min))
      (search-forward "don"))
@@ -9655,6 +9657,178 @@ preexec_functions+=(osc133_preexec)
                            "  echo $i\n"
                            "don<>e")
                    (mistty-test-content :show (mistty-cursor))))))
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-vertical
+    (:type all :shell ((zsh "
+function osc133_precmd() { printf '\\033]133;A;cl=v\\007'; }
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() { printf '\\033]133;C\\007'; }
+preexec_functions+=(osc133_preexec)
+
+bindkey '^[[A' up-line
+bindkey '^[[B' down-line")))
+  (should (equal 'vertical (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "for i in a b c; do")
+  (mistty-newline)
+  (mistty-send-text "  echo $i")
+  (mistty-newline)
+  (mistty-send-text "done")
+
+  ;; move up
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo $"))
+  (mistty-wait-for-output :str "echo $" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo $<>i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; move down
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "don"))
+  (mistty-wait-for-output :str "don" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo $i\n"
+                         "don<>e")
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-multiline
+    (:type all :shell ((zsh "
+function osc133_precmd() { printf '\\033]133;A;cl=m\\007'; }
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() { printf '\\033]133;C\\007'; }
+preexec_functions+=(osc133_preexec)
+
+# using these would break the test
+bindkey '^A' self-insert-unmeta
+bindkey '^E' self-insert-unmeta")))
+  (should (equal 'multiline (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "for i in a b c; do")
+  (mistty-newline)
+  (mistty-send-text "  echo $i")
+  (mistty-newline)
+  (mistty-send-text "done")
+
+  ;; move up
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "for "))
+  (mistty-wait-for-output :str "for " :cursor-at-end t)
+  (should (equal (concat "$ for <>i in a b c; do\n"
+                         "  echo $i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; move down
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "don"))
+  (mistty-wait-for-output :str "don" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo $i\n"
+                         "don<>e")
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-special-key
+    (:type all :shell ((zsh "
+function osc133_precmd() { printf '\\033]133;A;special_key=1\\007'; }
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() { printf '\\033]133;C\\007'; }
+preexec_functions+=(osc133_preexec)
+
+bindkey '^[[1;1u' backward-char
+bindkey '^[[1u' forward-char
+
+# using other keys would break the test
+bindkey '^A' self-insert-unmeta
+bindkey '^E' self-insert-unmeta
+bindkey '^[[C' self-insert-unmeta
+bindkey '^[[D' self-insert-unmeta
+bindkey '^[OC' self-insert-unmeta
+bindkey '^[OD' self-insert-unmeta")))
+  (should (equal 'multiline (mistty--prompt-movement-type (mistty--active-prompt))))
+  (should (equal "\e[1;1u" (mistty--prompt-left-key (mistty--active-prompt))))
+  (should (equal "\e[1u" (mistty--prompt-right-key (mistty--active-prompt))))
+  (mistty-send-text "for i in a b c; do")
+  (mistty-newline)
+  (mistty-send-text "  echo $i")
+  (mistty-newline)
+  (mistty-send-text "done")
+
+  ;; up/left 
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "for "))
+  (mistty-wait-for-output :str "for " :cursor-at-end t)
+  (should (equal (concat "$ for <>i in a b c; do\n"
+                         "  echo $i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; down/right 
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo $"))
+  (mistty-wait-for-output :str "echo $" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo $<>i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-line
+    (:type all :shell ((zsh "
+function osc133_precmd() { printf '\\033]133;A;cl=line\\007'; }
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() { printf '\\033]133;C\\007'; }
+preexec_functions+=(osc133_preexec)")))
+  (should (equal 'line (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "for i in a b c; do")
+  (mistty-newline)
+  (mistty-send-text "  echo $i")
+  (mistty-newline)
+  (mistty-send-text "done")
+  (mistty--send-string mistty-proc "\e[D\e[D\e[D\e[D\e[D\e[D\e[D")
+  (mistty-wait-for-output :str "  echo " :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo <>$i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; Moving to a line above clamps to beginning of current line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "for "))
+  (mistty-wait-for-output :str "for i in a b c; do\n" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "<>  echo $i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; Moving within the current line works normally
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "  ec"))
+  (mistty-wait-for-output :str "  ec" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  ec<>ho $i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; Moving to a line below clamps to end of current line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "don"))
+  (mistty-wait-for-output :str "  echo $i" :cursor-at-end t)
+  (should (equal (concat "$ for i in a b c; do\n"
+                         "  echo $i<>\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor)))))
 
 (mistty-deftest mistty-test-app-cursor (:type alacritty)
   (should (equal "\e[A" (mistty--term-translate-key mistty--term (kbd "<up>"))))

@@ -12,6 +12,7 @@ mod vterm;
 
 use crate::{
     kbd::EmacsKey,
+    prompt::MovementType,
     types::Scrolline,
     vterm::{VTerm, VTermOptions, VTermProcessor},
 };
@@ -327,7 +328,7 @@ fn mouse_seq<'a>(
         &mut term.vterm,
         term.processor
             .current_prompt()
-            .map(|p| p.is_active() && p.options.click_events)
+            .map(|p| p.is_active() && p.options.movement_type == Some(MovementType::Click))
             .unwrap_or(false),
         action,
         button,

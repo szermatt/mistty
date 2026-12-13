@@ -2150,7 +2150,7 @@
     ;; OSC 133 prompt with click_events is reported as prompt option.
     (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
       (should-not (alist-get 'mouse changes))
-      (should (equal '(:click-events t) (alist-get 'update-prompt changes))))
+      (should (equal '(:movement-type click) (alist-get 'update-prompt changes))))
 
     ;; mouse_seq can encode clicks in SGR format
     (should (equal "\e[<0;1;1M" (mistty-alacritty-vt-mouse-seq vterm 'press 1 [] 0 0)))
@@ -2170,6 +2170,34 @@
 
     ;; mouse_seq cannot encode clicks after prompt end
     (should (null (mistty-alacritty-vt-mouse-seq vterm 'press 1 [] 0 0)))))
+
+(mistty-deftest mistty-alacritty-vt-osc133-movement-type
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil)))
+    (mistty-alacritty-vt-process-bytes vterm "\e]133;A;special_key=1\a$ " #'ignore)
+    (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
+      (should (equal '(:movement-type multiline :left-key "\e[1;1u" :right-key "\e[1u")
+                     (alist-get 'update-prompt changes))))
+
+    (mistty-alacritty-vt-process-bytes vterm "\r\n\e]133;A;cl=line\a$ " #'ignore)
+    (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
+      (should (equal '(:movement-type line)
+                     (alist-get 'update-prompt changes))))
+
+    (mistty-alacritty-vt-process-bytes vterm "\r\n\e]133;A;cl=m\a$ " #'ignore)
+    (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
+      (should (equal '(:movement-type multiline)
+                     (alist-get 'update-prompt changes))))
+
+    (mistty-alacritty-vt-process-bytes vterm "\r\n\e]133;A;cl=v\a$ " #'ignore)
+    (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
+      (should (equal '(:movement-type vertical)
+                     (alist-get 'update-prompt changes))))
+
+    (mistty-alacritty-vt-process-bytes vterm "\r\n\e]133;A;cl=w\a$ " #'ignore)
+    (let ((changes (mistty-alacritty-vt-collect-changes vterm)))
+      (should (equal '(:movement-type vertical)
+                     (alist-get 'update-prompt changes))))))
 
 
 (mistty-deftest mistty-alacritty-vt-mouse-seq-x10

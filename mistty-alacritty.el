@@ -801,16 +801,30 @@ CURSOR-MARKER is updated to the cursor position."
                                (mistty--prompt-start prompt)
                                (mistty--prompt-end prompt)
                                cmdline))
-                 (when-let* ((val (plist-get args-plist :click-events)))
-                   ;; TODO: extend module to support other movement-type values
-                   (when val
-                     (setf (mistty--prompt-movement-type prompt) 'click)
-                     (mistty-log "Updated %s prompt #%s [%s-%s] :movement-type click"
+                 (when-let* ((val (plist-get args-plist :movement-type)))
+                   (setf (mistty--prompt-movement-type prompt) val)
+                     (mistty-log "Updated %s prompt #%s [%s-%s] :movement-type %s"
                                  (mistty--prompt-source prompt)
                                  (mistty--prompt-input-id prompt)
                                  (mistty--prompt-start prompt)
                                  (mistty--prompt-end prompt)
-                                 val)))))
+                                 val))
+                 (when-let* ((val (plist-get args-plist :left-key)))
+                   (setf (mistty--prompt-left-key prompt) val)
+                     (mistty-log "Updated %s prompt #%s [%s-%s] :left-key %S"
+                                 (mistty--prompt-source prompt)
+                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-start prompt)
+                                 (mistty--prompt-end prompt)
+                                 val))
+                 (when-let* ((val (plist-get args-plist :right-key)))
+                   (setf (mistty--prompt-right-key prompt) val)
+                     (mistty-log "Updated %s prompt #%s [%s-%s] :right-key %S"
+                                 (mistty--prompt-source prompt)
+                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-start prompt)
+                                 (mistty--prompt-end prompt)
+                                 val))))
 
               (`(command-finished . ,_)
                (push ev forwarded-events))

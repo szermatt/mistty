@@ -2649,7 +2649,9 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
                (setcar m (mistty--get-marker-from-pool (+ (car m) pos-shift))))
              (setq beg (mistty--get-marker-from-pool))
              (setq old-end (mistty--get-marker-from-pool))
-             (setq lower-limit (point-min-marker))
+             (setq lower-limit (mistty--get-marker-from-pool
+                                (or (mistty--prompt-user-input-start-pos prompt)
+                                    (point-min))))
              (setq upper-limit (point-max-marker)))
            (next-modification))
 
@@ -2685,6 +2687,19 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
                  (cl-incf trailing-ws-to-delete)
                  (move-marker old-end (1- old-end)))))
            (setq old-length (- old-end beg))
+
+           (when (and (> old-length 0) (< beg lower-limit))
+             (if (<= old-end lower-limit)
+                 (progn
+                   (mistty-log "SKIP [%s,%s) <= lower-limit=%s"
+                               (marker-position beg)
+                               (marker-position old-end)
+                               (marker-position lower-limit))
+                   (move-marker beg lower-limit)
+                   (move-marker old-end lower-limit)
+                   (setq content ""))
+               (move-marker beg lower-limit))
+             (setq old-length (- old-end beg)))
 
            (mistty-log "replay: %s '%s' %s old-content: '%s' (limit: [%s-%s]) %s"
                        (marker-position orig-beg)
@@ -3415,6 +3430,15 @@ INTERACT is the calling interaction. TERM is the current terminal."
       ((start () ;; entry point
          (mistty-log "move-cursor: %s -> %s"
                      (point) (marker-position target))
+
+         ;; Never attempt to go higher than user-input-start. This is
+         ;; especially important when movement-type is vertical with
+         ;; multiline prompts, as pressing the arrow key up while on
+         ;; the 1st line may jump into history instead of moving the
+         ;; cursor.
+         (when-let* ((start-pos (mistty--prompt-user-input-start-pos prompt)))
+           (when (< target start-pos)
+             (move-marker target start-pos)))
 
          (let ((initial-distance (mistty--distance (point) target)))
            (when (zerop initial-distance)

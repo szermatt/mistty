@@ -22,6 +22,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'text-property-search)
+(require 'mistty-scrolline)
 
 ;;; Code:
 
@@ -88,6 +89,20 @@
        prompt (mistty--prompt-start other))
       (mistty--prompt-contains
        other (mistty--prompt-start prompt))))
+
+(defun mistty--prompt-user-input-start-pos (prompt)
+  "Return the position of PROMPT's user-input-start in the current buffer.
+
+Return nil if PROMPT has no user-input-start or its scrolline is not in
+the current buffer. The current buffer must have scrollines initialized
+\(e.g. a backstage buffer)."
+  (when-let* ((start (mistty--prompt-user-input-start prompt))
+              (start-scrolline (car start))
+              (start-chars (cdr start))
+              (bol (mistty--find-scrolline start-scrolline)))
+    (save-excursion
+      (goto-char bol)
+      (min (mistty--scrolline-end-pos) (+ bol start-chars)))))
 
 (cl-defstruct (mistty--prompt-cell
                (:constructor mistty--make-prompt-cell

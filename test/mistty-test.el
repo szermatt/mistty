@@ -9695,6 +9695,87 @@ bindkey '^[[B' down-line")))
                          "don<>e")
                  (mistty-test-content :show (mistty-cursor)))))
 
+(defconst mistty-test-zsh-osc133-vertical-multiline-prompt "
+function osc133_precmd() {
+      printf '\\033]133;A;cl=v\\007'
+      echo '<--->'
+}
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() { printf '\\033]133;C\\007'; }
+preexec_functions+=(osc133_preexec)
+
+PS1='$ %{'$(printf '\\033]133;B\\007')'%}'
+")
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-vertical-above-input-start
+    (:type all :shell ((zsh mistty-test-zsh-osc133-vertical-multiline-prompt)))
+  (should (equal 'vertical (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "echo first")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "echo second")
+
+  ;; MisTTY not attempt to move up to reach the prompt, or it could
+  ;; trigger history
+  (mistty-run-command
+   (goto-char (point-max))
+   (search-backward "<--->")
+   (forward-char 2))
+  (mistty-wait-for-output :str "$ " :cursor-at-end t)
+  (should (equal (concat "<--->\n"
+                         "$ echo first\n"
+                         "first\n"
+                         "<--->\n"
+                         "$ <>echo second")
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-cursor-to-point-osc133-vertical-above-input-start-multiline
+    (:type all :shell ((zsh mistty-test-zsh-osc133-vertical-multiline-prompt)))
+  (should (equal 'vertical (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "echo first")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "for i in a b c; do")
+  (mistty-newline)
+  (mistty-send-text "  echo $i")
+  (mistty-newline)
+  (mistty-send-text "done")
+
+  ;; Moving up with arrows, but not so far up that it triggers history.
+  (mistty-run-command
+   (goto-char (point-max))
+   (search-backward "<--->")
+   (forward-char 2))
+  (mistty-wait-for-output :str "$ " :cursor-at-end t)
+  (should (equal (concat "<--->\n"
+                         "$ echo first\n"
+                         "first\n"
+                         "<--->\n"
+                         "$ <>for i in a b c; do\n"
+                         "  echo $i\n"
+                         "done")
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-replay-delete-above-input-start-osc133-vertical
+    (:type all :shell ((zsh mistty-test-zsh-osc133-vertical-multiline-prompt)))
+  (should (equal 'vertical (mistty--prompt-movement-type (mistty--active-prompt))))
+  (mistty-send-text "echo first")
+  (mistty-send-and-wait-for-prompt)
+  (mistty-send-text "echo second")
+
+  ;; Deleting text in the prompt header above user-input-start must be
+  ;; reverted without corrupting user input or jumping into history.
+  (mistty-run-command
+   (goto-char (point-max))
+   (search-backward "<--->")
+   (forward-char 2)
+   (delete-region (point) (mistty-test-pos "ho second")))
+  (should (equal (concat "<--->\n"
+                         "$ echo first\n"
+                         "first\n"
+                         "<--->\n"
+                         "$ ho second")
+                 (mistty-test-content))))
+
 (mistty-deftest mistty-test-cursor-to-point-osc133-multiline
     (:type all :shell ((zsh "
 function osc133_precmd() { printf '\\033]133;A;cl=m\\007'; }

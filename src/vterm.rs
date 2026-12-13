@@ -1602,10 +1602,8 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 
     /// OSC 133 C
     fn command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
-        if let Some(cmdline) = args.get("cmdline_url") {
-            self.prompt_detector.osc_133_cmdline(cmdline);
-        }
-        self.prompt_detector.osc133_command_end(self.vterm);
+        self.prompt_detector
+            .osc133_command_executed(self.vterm, args);
     }
 
     /// OSC 133 D

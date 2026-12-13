@@ -10460,6 +10460,59 @@ preexec_functions+=(osc133_preexec)
     (mistty-send-and-wait-for-prompt)
     (should (equal '(nil) (nreverse called)))))
 
+(defconst mistty-test-zsh-osc133-c-cmdline-q "
+setopt no_prompt_sp
+setopt no_prompt_cr
+
+function osc133_precmd() {
+      printf '\\033]133;A\\007'
+}
+precmd_functions+=(osc133_precmd)
+
+function osc133_preexec() {
+      printf '\\033]133;C;cmdline=%q\\007' \"$1\"
+}
+preexec_functions+=(osc133_preexec)
+")
+
+(defconst mistty-test-bash-osc133-c-cmdline-q "
+osc133_in_prompt=0
+function osc133_precmd() {
+      printf '\\033]133;A\\007'
+      osc133_in_prompt=1
+}
+PROMPT_COMMAND=osc133_precmd
+
+function osc133_preexec() {
+      if [ \"$osc133_in_prompt\" = 1 ]; then
+            osc133_in_prompt=0
+            printf '\\033]133;C;cmdline=%q\\007' \"$BASH_COMMAND\"
+      fi
+}
+trap osc133_preexec DEBUG
+")
+
+(mistty-deftest mistty-test-command-started-hook-osc133-cmdline-q
+    (:type alacritty
+     :shell ((bash mistty-test-bash-osc133-c-cmdline-q)
+             (zsh mistty-test-zsh-osc133-c-cmdline-q)))
+  (let ((called nil)
+        (mistty-buf (current-buffer)))
+    (add-hook 'mistty-command-started-hook
+              (lambda (cmdline)
+                (should (eq (current-buffer) mistty-buf))
+                (push cmdline called))
+              nil t)
+
+    (mistty-send-text "echo \"hello 世界\"")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '("echo \"hello 世界\"") (nreverse called)))
+
+    (setq called nil)
+    (mistty-send-text "echo 'a' $HOME")
+    (mistty-send-and-wait-for-prompt)
+    (should (equal '("echo 'a' $HOME") (nreverse called)))))
+
 (mistty-deftest mistty-test-secondary-mode-changed-hook (:type all)
   (let ((called nil)
         (second-hook-called nil)

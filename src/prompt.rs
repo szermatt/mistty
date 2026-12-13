@@ -1,4 +1,4 @@
-use crate::{gridext::RowExt, types::Scrolline, vterm::VTerm};
+use crate::{decode, gridext::RowExt, types::Scrolline, vterm::VTerm};
 use alacritty_terminal::{
     grid::{Dimensions, Row},
     index::{Column, Line, Point},
@@ -437,16 +437,33 @@ impl PromptDetector {
         }
     }
 
-    /// Set the command-line of a prompt, decoded and satinized by the shell.
-    pub(crate) fn osc_133_cmdline(&mut self, cmdline: &str) {
-        if self.has_active_prompt()
-            && let Ok(cmdline) = percent_encoding::percent_decode_str(cmdline).decode_utf8()
-        {
-            self.update_prompt(PromptOptions {
-                cmdline: Some(cmdline.to_string()),
-                ..PromptOptions::default()
-            });
+    /// Handle OSC 133 C
+    pub(crate) fn osc133_command_executed(
+        &mut self,
+        vterm: &mut VTerm,
+        args: ansi::KeyValueArgs<'_>,
+    ) {
+        if vterm.mode().contains(TermMode::ALT_SCREEN) {
+            return;
         }
+        if self.has_active_prompt() {
+            if let Some(s) = args.get("cmdline_url")
+                && let Ok(decoded) = percent_encoding::percent_decode_str(s).decode_utf8()
+            {
+                self.update_prompt(PromptOptions {
+                    cmdline: Some(decoded.to_string()),
+                    ..PromptOptions::default()
+                });
+            } else if let Some(s) = args.get("cmdline")
+                && let Some(decoded) = decode::bash_printf_q(s)
+            {
+                self.update_prompt(PromptOptions {
+                    cmdline: Some(decoded.to_string()),
+                    ..PromptOptions::default()
+                });
+            }
+        }
+        self.osc133_command_end(vterm);
     }
 
     pub(crate) fn osc133_command_finished(&mut self, vterm: &mut VTerm, exit_status: Option<u8>) {
@@ -1285,6 +1302,145 @@ mod tests {
                     ..PromptOptions::default()
                 }),
                 PromptChange::End(Scrolline(1)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D\x07");
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo ok".to_string()),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(1)),
+                PromptChange::CommandFinished(None, Scrolline(2)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_decode() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(
+            b"\x1b]133;C;cmdline=$'echo \"hello \\344\\270\\226\\347\\225\\214\"\\n%'\x07",
+        );
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo \"hello 世界\"\n%".to_string()),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(1)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_empty() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=''\x07");
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::Update(PromptOptions {
+                    cmdline: Some(String::new()),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(1)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_url_preferred_over_cmdline() {
+        let mut fixture = Fixture::setup();
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=from\\ q;cmdline_url=from%20url\x07");
+
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::Update(PromptOptions {
+                    cmdline: Some("from url".to_string()),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(1)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_invalid_and_no_prompt() {
+        let mut fixture = Fixture::setup();
+        // No active prompt: cmdline is ignored.
+        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
+        assert_eq!(
+            Vec::<PromptChange>::new(),
+            fixture.processor.collect_prompt_changes()
+        );
+
+        // Invalid UTF-8 in cmdline: cmdline update is skipped, prompt still ends.
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=$'\\377'\x07");
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(0)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(1)),
+            ],
+            fixture.processor.collect_prompt_changes()
+        );
+
+        // Unterminated quote in cmdline: cmdline update is skipped, prompt still ends.
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=$'unterminated\x07");
+        assert_eq!(
+            vec![
+                PromptChange::Start(PromptSource::Osc133, Scrolline(1)),
+                PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                }),
+                PromptChange::End(Scrolline(2)),
             ],
             fixture.processor.collect_prompt_changes()
         );

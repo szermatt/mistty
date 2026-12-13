@@ -1,4 +1,5 @@
 mod damage;
+mod decode;
 mod gridext;
 mod input;
 mod kbd;

@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use crate::decode;
 use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::changes::{ChangeCollector, VTermChange};
@@ -216,10 +218,10 @@ impl Prompt {
 /// Tracks shell prompts (via OSC 133, bracketed paste, or regexp) and
 /// detects/cleans up the shell `PROMPT_SP` hack.
 pub(super) struct PromptTracker {
-    /// Current prompt.
+    /// Prompt stack, from the older (front) to the most recent (back).
     ///
-    /// May be inactive. Check [Prompt::end].
-    current: Option<Prompt>,
+    /// Even the most recent prompt may have already been closed.
+    stack: VecDeque<Prompt>,
 
     /// Number of consecutive spaces detected and the position right
     /// after the last of these spaces.
@@ -233,7 +235,7 @@ pub(super) struct PromptTracker {
 impl PromptTracker {
     pub(super) fn new() -> Self {
         Self {
-            current: None,
+            stack: VecDeque::new(),
             spaces: None,
             last_prompt_sp: Scrolline(0),
         }
@@ -247,13 +249,41 @@ impl PromptTracker {
             .unwrap_or(Scrolline(0))
     }
 
+    /// Forget all prompts ended at or above `limit`.
+    pub(crate) fn delete_ended_above(&mut self, limit: Scrolline) {
+        while self
+            .stack
+            .pop_front_if(|p| p.end.is_some_and(|end| end <= limit))
+            .is_some()
+        {}
+    }
+
+    /// Return true if there are any prompt.
+    #[cfg(test)] // for now
+    pub(crate) fn has_prompts(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
+    /// Return the number of prompts that would be returned by `all_prompt`.
+    #[cfg(test)] // for now
+    pub(crate) fn prompt_count(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Return all tracked prompts, from oldest to most recent.
+    #[cfg(test)] // for now
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Prompt> {
+        self.stack.iter()
+    }
+
     /// Return details about the current prompt.
+    #[inline]
     pub(super) fn current(&self) -> Option<&Prompt> {
-        self.current.as_ref()
+        self.stack.back()
     }
 
     pub(super) fn has_active(&self) -> bool {
-        self.current.as_ref().is_some_and(|p| p.is_active())
+        self.current().is_some_and(|p| p.is_active())
     }
 
     /// Start a regexp prompt and make it current, returning `Some(start)`
@@ -275,7 +305,7 @@ impl PromptTracker {
     ///
     /// The change is *not* recorded in [ChangeCollector].
     pub(super) fn end_regexp_prompt(&mut self) -> Option<Scrolline> {
-        if let Some(prompt) = &mut self.current
+        if let Some(prompt) = &mut self.stack.back_mut()
             && prompt.source == PromptSource::Regexp
             && prompt.is_active()
         {
@@ -521,7 +551,7 @@ impl PromptTracker {
     /// End any active prompt. This is called when the terminal is reset.
     pub(super) fn reset(&mut self, end: Scrolline, changes: &mut ChangeCollector) {
         self.spaces = None;
-        if let Some(prompt) = &mut self.current
+        if let Some(prompt) = self.stack.back_mut()
             && prompt.is_active()
         {
             prompt.end = Some(end);
@@ -547,8 +577,7 @@ impl PromptTracker {
         start: Scrolline,
         changes: &mut ChangeCollector,
     ) -> Option<Scrolline> {
-        self.current.take_if(|p| p.is_ended());
-        match &mut self.current {
+        match self.stack.back_mut().filter(|p| !p.is_ended()) {
             None => {
                 // Create new
                 self.set_current(source, start);
@@ -566,6 +595,7 @@ impl PromptTracker {
             }
             Some(current) if current.source == source && start > current.start => {
                 // Replace
+                current.end = Some(start);
                 changes.record(VTermChange::Prompt(PromptChange::End(start)));
 
                 self.set_current(source, start);
@@ -577,7 +607,7 @@ impl PromptTracker {
     }
 
     fn set_current(&mut self, source: PromptSource, start: Scrolline) {
-        self.current = Some(Prompt {
+        self.stack.push_back(Prompt {
             source,
             start,
             end: None,
@@ -586,7 +616,7 @@ impl PromptTracker {
     }
 
     fn update(&mut self, options: PromptOptions, changes: &mut ChangeCollector) {
-        if let Some(current) = &mut self.current
+        if let Some(current) = self.stack.back_mut()
             && current.is_active()
         {
             current.options.apply(&options);
@@ -600,7 +630,7 @@ impl PromptTracker {
         mut end: Scrolline,
         changes: &mut ChangeCollector,
     ) -> Option<Scrolline> {
-        if let Some(prompt) = &mut self.current
+        if let Some(prompt) = self.stack.back_mut()
             && prompt.is_active()
             && prompt.source == source
         {
@@ -747,6 +777,13 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+        assert_eq!(
+            vec![
+                (PromptSource::BracketedPaste, 0, Some(1)),
+                (PromptSource::BracketedPaste, 2, None)
+            ],
+            fixture.prompts()
+        );
     }
 
     #[test]
@@ -782,6 +819,13 @@ mod tests {
                 )),
             ],
             fixture.vterm.collect_changes().unwrap()
+        );
+        assert_eq!(
+            vec![
+                (PromptSource::BracketedPaste, 0, Some(2)),
+                (PromptSource::BracketedPaste, 3, None)
+            ],
+            fixture.prompts()
         );
     }
 
@@ -921,6 +965,13 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+        assert_eq!(
+            vec![
+                (PromptSource::Osc133, 0, Some(1)),
+                (PromptSource::Osc133, 2, None)
+            ],
+            fixture.prompts()
+        );
     }
 
     #[test]
@@ -944,6 +995,7 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+        assert_eq!(vec![(PromptSource::Osc133, 0, Some(2)),], fixture.prompts());
     }
 
     #[test]
@@ -970,6 +1022,14 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+
+        assert_eq!(
+            vec![
+                (PromptSource::Osc133, 0, Some(1)),
+                (PromptSource::Osc133, 1, None)
+            ],
+            fixture.prompts()
+        );
     }
 
     #[test]
@@ -993,6 +1053,7 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+        assert_eq!(vec![(PromptSource::Osc133, 0, Some(2)),], fixture.prompts());
     }
 
     #[test]
@@ -1023,6 +1084,8 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+
+        assert_eq!(vec![(PromptSource::Osc133, 1, Some(2)),], fixture.prompts());
     }
 
     #[test]
@@ -1548,6 +1611,14 @@ mod tests {
         let current = fixture.vterm.current_prompt().unwrap();
         assert!(current.is_active());
         assert_eq!(current.start, Scrolline(10));
+
+        assert_eq!(
+            vec![
+                (PromptSource::Regexp, 5, Some(6)),
+                (PromptSource::Regexp, 10, None)
+            ],
+            fixture.prompts()
+        );
     }
 
     #[test]
@@ -1594,6 +1665,8 @@ mod tests {
             Vec::<VTermChange>::new(),
             fixture.vterm.collect_changes().unwrap()
         );
+
+        assert_eq!(vec![(PromptSource::Osc133, 1, Some(2)),], fixture.prompts());
     }
 
     #[test]
@@ -1642,6 +1715,8 @@ mod tests {
             vec![VTermChange::Prompt(PromptChange::End(Scrolline(4)))],
             fixture.vterm.collect_changes().unwrap()
         );
+
+        assert_eq!(vec![(PromptSource::Osc133, 0, Some(4)),], fixture.prompts());
     }
 
     #[test]
@@ -1686,6 +1761,8 @@ mod tests {
             vec![VTermChange::Prompt(PromptChange::End(Scrolline(1)))],
             fixture.vterm.collect_changes().unwrap()
         );
+
+        assert_eq!(vec![(PromptSource::Osc133, 0, Some(1)),], fixture.prompts());
     }
 
     #[test]
@@ -1719,5 +1796,129 @@ mod tests {
             ],
             fixture.vterm.collect_changes().unwrap()
         );
+        assert_eq!(
+            vec![(PromptSource::BracketedPaste, 0, Some(1)),],
+            fixture.prompts()
+        );
+    }
+
+    #[test]
+    fn keep_ended_prompts() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07cmd1\r\n\x1b]133;C\x07out1\r\n");
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07cmd2\r\nmore\r\n\x1b]133;C\x07");
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+
+        let history: Vec<_> = fixture
+            .vterm
+            .prompts
+            .iter()
+            .map(|p| (p.source, p.start, p.end))
+            .collect();
+        assert_eq!(
+            vec![
+                (PromptSource::Osc133, Scrolline(0), Some(Scrolline(1))),
+                (PromptSource::Osc133, Scrolline(2), Some(Scrolline(4))),
+                (PromptSource::Osc133, Scrolline(4), None),
+            ],
+            history
+        );
+        assert_eq!(Scrolline(4), fixture.vterm.current_prompt().unwrap().start);
+    }
+
+    #[test]
+    fn replace_active_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.vterm.prompts.report_prompt(
+            PromptSource::Osc133,
+            Scrolline(0),
+            &mut fixture.vterm.changes,
+        );
+        fixture.vterm.prompts.report_prompt(
+            PromptSource::Osc133,
+            Scrolline(3),
+            &mut fixture.vterm.changes,
+        );
+
+        assert_eq!(
+            vec![
+                (PromptSource::Osc133, 0, Some(3)),
+                (PromptSource::Osc133, 3, None),
+            ],
+            fixture.prompts()
+        );
+
+        fixture.vterm.prompts.delete_ended_above(Scrolline(3));
+        assert_eq!(1, fixture.vterm.prompts.prompt_count());
+        assert_eq!(Scrolline(3), fixture.vterm.current_prompt().unwrap().start);
+    }
+
+    #[test]
+    fn delete_ended_above() {
+        let mut tracker = PromptTracker::new();
+        let mut changes = ChangeCollector::new();
+
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(0), &mut changes);
+        tracker.end_prompt(PromptSource::Osc133, Scrolline(1), &mut changes);
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(2), &mut changes);
+        tracker.end_prompt(PromptSource::Osc133, Scrolline(4), &mut changes);
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(5), &mut changes);
+        tracker.end_prompt(PromptSource::Osc133, Scrolline(7), &mut changes);
+
+        tracker.delete_ended_above(Scrolline(4));
+
+        assert_eq!(
+            vec![(5, Some(7))],
+            tracker
+                .iter()
+                .map(|p| (p.start.0, p.end.map(|e| e.0)))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn delete_ended_above_keeps_prompt_spanning_limit() {
+        let mut tracker = PromptTracker::new();
+        let mut changes = ChangeCollector::new();
+
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(1), &mut changes);
+        tracker.end_prompt(PromptSource::Osc133, Scrolline(4), &mut changes);
+
+        tracker.delete_ended_above(Scrolline(3));
+        assert_eq!(1, tracker.prompt_count());
+
+        tracker.delete_ended_above(Scrolline(4));
+        assert!(tracker.iter().next().is_none());
+    }
+
+    #[test]
+    fn delete_ended_above_keeps_active_prompt() {
+        let mut tracker = PromptTracker::new();
+        let mut changes = ChangeCollector::new();
+
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(0), &mut changes);
+
+        tracker.delete_ended_above(Scrolline(10));
+
+        assert_eq!(1, tracker.prompt_count());
+        assert_eq!(Scrolline(0), tracker.current().unwrap().start);
+        assert!(tracker.current().unwrap().is_active());
+    }
+
+    #[test]
+    fn delete_ended_above_removes_ended_current_prompt() {
+        let mut tracker = PromptTracker::new();
+        let mut changes = ChangeCollector::new();
+
+        tracker.report_prompt(PromptSource::Osc133, Scrolline(0), &mut changes);
+        tracker.end_prompt(PromptSource::Osc133, Scrolline(2), &mut changes);
+
+        tracker.delete_ended_above(Scrolline(2));
+
+        assert!(tracker.iter().next().is_none());
+        assert_eq!(None, tracker.current());
+        assert_eq!(Scrolline(0), tracker.scrollback_boundary());
     }
 }

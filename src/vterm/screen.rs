@@ -29,7 +29,7 @@ pub(crate) struct Screen {
     /// This is the scrolline of the first line of grid history, or,
     /// if it is empty, the top of the terminal screen.
     ///
-    /// This is incremented by `clear_scrollback_from` and `flush_scrollback`.
+    /// This is incremented by `clear_scrollback_below` and `flush_scrollback`.
     base_scrolline: Scrolline,
 
     /// Damage made by functions at the Screen level that directly
@@ -263,8 +263,8 @@ impl Screen {
             .resize(VTermDimensions::new(width, height, history_size));
     }
 
-    /// Clear scrollback history stored in the main grid from `limit` onwards.
-    pub(super) fn clear_scrollback_from(&mut self, limit: Scrolline) {
+    /// Clear scrolline range `[limit..]` from scrollback.
+    pub(super) fn clear_scrollback_below(&mut self, limit: Scrolline) {
         assert!(!self.mode().intersects(TermMode::ALT_SCREEN));
 
         let terminal_start = Line(0);
@@ -279,7 +279,7 @@ impl Screen {
 
     /// Remove everything but the beginning of the first scrolline
     /// from scrollback in the main grid.
-    pub(crate) fn flush_scrollback(&mut self) {
+    pub(super) fn flush_scrollback(&mut self) {
         let mut unfinished_lines = 0;
         for (_, row) in self.main_grid().history_iter().rev() {
             if row.is_wrapped() {
@@ -813,6 +813,46 @@ mod tests {
     }
 
     #[test]
+    fn clear_scrollback_limit_before_base_scrolline() {
+        let mut fixture = Fixture::setup(10, 3);
+        fixture.vterm.screen_mut().enable_scrollback();
+
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
+        fixture.vterm.screen_mut().flush_scrollback();
+        assert_eq!(Scrolline(3), fixture.vterm.screen().base_scrolline());
+
+        fixture.process_bytes(b"line 6\r\nline 7\r\n");
+        let vterm = &mut fixture.vterm;
+        assert_eq!(2, vterm.screen().grid().history_size());
+        assert_eq!(Scrolline(5), vterm.screen().scrolline_at_screen_top());
+
+        // Limit before base_scrolline clears all remaining scrollback.
+        vterm.screen.clear_scrollback_below(Scrolline(1));
+        assert_eq!(0, vterm.screen().grid().history_size());
+        assert_eq!(Scrolline(5), vterm.screen().base_scrolline());
+        assert_eq!(Scrolline(5), vterm.screen().scrolline_at_screen_top());
+    }
+
+    #[test]
+    fn clear_scrollback_with_wrapped_limit() {
+        let mut fixture = Fixture::setup(10, 3);
+        fixture.vterm.screen_mut().enable_scrollback();
+
+        // Scrolline 0: "line 1"
+        // Scrolline 1: "1234567890" (wrapped) + "12345"
+        // Scrolline 2: "line 2"
+        fixture.process_bytes(b"line 1\r\n123456789012345\r\nline 2\r\nline 3\r\nline 4\r\n");
+        let vterm = &mut fixture.vterm;
+        assert_eq!(4, vterm.screen().grid().history_size());
+        assert_eq!(Scrolline(3), vterm.screen().scrolline_at_screen_top());
+
+        // Clearing from scrolline 1 removes both wrapped rows of scrolline 1 and scrolline 2.
+        vterm.screen.clear_scrollback_below(Scrolline(1));
+        assert_eq!(Scrolline(1), vterm.screen().scrolline_at_screen_top());
+        assert_eq!(vec!["line 1"], fixture.scrollback_rows());
+    }
+
+    #[test]
     fn test_update_history_shrinks_oldest() {
         let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.screen_mut().enable_scrollback();
@@ -919,7 +959,7 @@ mod tests {
         fixture
             .vterm
             .screen_mut()
-            .clear_scrollback_from(Scrolline(0));
+            .clear_scrollback_below(Scrolline(0));
         assert_eq!(Scrolline(3), fixture.vterm.screen().base_scrolline());
         assert_eq!(
             Scrolline(3),
@@ -1075,7 +1115,7 @@ mod tests {
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
         let screen = fixture.vterm.screen_mut();
-        screen.clear_scrollback_from(Scrolline(0));
+        screen.clear_scrollback_below(Scrolline(0));
 
         assert_eq!(None, screen.terminal_line_for_scrolline(Scrolline(0)));
         assert_eq!(None, screen.terminal_line_for_scrolline(Scrolline(1)));
@@ -1379,7 +1419,7 @@ mod tests {
         fixture
             .vterm
             .screen_mut()
-            .clear_scrollback_from(Scrolline(0));
+            .clear_scrollback_below(Scrolline(0));
 
         let screen = fixture.vterm.screen();
         assert_eq!(Scrolline(3), screen.base_scrolline());

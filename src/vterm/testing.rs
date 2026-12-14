@@ -2,6 +2,7 @@ use crate::gridext::GridExt;
 use crate::testing::row_to_string;
 use crate::vterm::events::EventAccumulator;
 use crate::vterm::handler::HandlerProxy;
+use crate::vterm::prompt::PromptSource;
 use crate::vterm::{VTerm, VTermOptions, VTermProcessor};
 use alacritty_terminal::event::Event;
 use alacritty_terminal::index::Line;
@@ -52,5 +53,13 @@ impl Fixture {
             .screen_iter()
             .map(|(_, r)| row_to_string(r))
             .collect::<Vec<String>>()
+    }
+
+    pub(crate) fn prompts(&self) -> Vec<(PromptSource, usize, Option<usize>)> {
+        self.vterm
+            .prompts
+            .iter()
+            .map(|p| (p.source, p.start.0, p.end.map(|e| e.0)))
+            .collect::<Vec<_>>()
     }
 }

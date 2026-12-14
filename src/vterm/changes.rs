@@ -50,7 +50,7 @@ pub(crate) enum VTermChange {
     /// Screen has been cleared
     ClearedScreen,
 
-    /// Scrollback should be cleared from the given scrolline.
+    /// Scrollback [scrolline..] should be cleared.
     ClearScrollback(Scrolline),
 
     /// Terminal has been reset. This is generally accompanied by

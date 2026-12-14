@@ -269,7 +269,7 @@ fn scrollback_line_count(term: &mut VTermFacade) -> Result<usize> {
 /// when called multiple times.
 #[defun]
 fn flush_scrollback(term: &mut VTermFacade) -> Result<()> {
-    term.vterm.screen_mut().flush_scrollback();
+    term.vterm.flush_scrollback();
 
     Ok(())
 }

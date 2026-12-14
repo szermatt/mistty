@@ -1,5 +1,4 @@
 use crate::gridext::GridExt;
-use crate::types::Scrolline;
 use crate::vterm::{VTerm, VTermChange};
 #[cfg(test)]
 use alacritty_terminal::event::Event;
@@ -80,15 +79,6 @@ impl<'a, L: EventListener> HandlerProxy<'a, L> {
         for ev in self.vterm.screen.collect_accumulated_events() {
             self.listener.send_event(ev);
         }
-    }
-
-    fn clear_scrollback(&mut self) {
-        let limit = if self.vterm.options.allow_clearing_scrollback {
-            Scrolline(0)
-        } else {
-            self.vterm.scrollback_boundary()
-        };
-        self.vterm.clear_scrollback(limit);
     }
 }
 
@@ -278,7 +268,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
         match mode {
             ClearMode::Saved => {
                 if !self.vterm.screen.mode().intersects(TermMode::ALT_SCREEN) {
-                    self.clear_scrollback();
+                    self.vterm.clear_scrollback();
                 }
             }
             ClearMode::All => {
@@ -330,7 +320,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
             self.vterm.screen.inner_mut().swap_alt();
         }
         self.vterm.screen.inner_mut().clear_screen(ClearMode::All);
-        self.clear_scrollback();
+        self.vterm.clear_scrollback();
 
         let screen_top = self.vterm.screen.scrolline_at_screen_top();
         let saved_rows = self.vterm.screen.take_history();
@@ -505,11 +495,14 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
         // We only ever "push" the single supported mode. This keeps
         // the stack functional, even though this isn't doing
         // anything useful.
-        self.vterm.screen.inner_mut().push_keyboard_mode(if mode.is_empty() {
-            KeyboardModes::empty()
-        } else {
-            KeyboardModes::DISAMBIGUATE_ESC_CODES
-        });
+        self.vterm
+            .screen
+            .inner_mut()
+            .push_keyboard_mode(if mode.is_empty() {
+                KeyboardModes::empty()
+            } else {
+                KeyboardModes::DISAMBIGUATE_ESC_CODES
+            });
     }
 
     fn pop_keyboard_modes(&mut self, to_pop: u16) {
@@ -566,6 +559,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Scrolline;
     use crate::vterm::VTermOptions;
     use crate::vterm::changes::MouseMode;
     use crate::vterm::prompt::{PromptChange, PromptSource};
@@ -634,6 +628,7 @@ mod tests {
             vec![VTermChange::ClearScrollback(Scrolline(2))],
             vterm.collect_changes().unwrap()
         );
+        assert!(vterm.current_prompt().is_some());
         assert_eq!(vec!["line 1", "$ clear"], fixture.scrollback_rows());
     }
 
@@ -680,6 +675,7 @@ mod tests {
 
         let vterm = &mut fixture.vterm;
         assert_eq!(0, vterm.screen().grid().history_size());
+        assert_eq!(None, vterm.current_prompt());
         assert_eq!(
             vec![VTermChange::ClearScrollback(Scrolline(0))],
             vterm.collect_changes().unwrap()

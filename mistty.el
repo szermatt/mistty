@@ -750,6 +750,10 @@ This map is active whenever the current buffer is in MisTTY mode."
 (setplist 'mistty--category-wrapline
           '(term-line-wrap t yank-handler (nil "" nil nil)))
 
+;; Text property category for indentation region
+(setplist 'mistty--category-indent
+          '(mistty-skip indent))
+
 (define-derived-mode mistty-mode fundamental-mode "misTTY" "Line-based TTY."
   :interactive nil
   (setq buffer-read-only nil)

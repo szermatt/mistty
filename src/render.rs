@@ -46,10 +46,10 @@ emacs::use_symbols! {
     yank_handler
     mistty_render_tag_sym
     mistty_skip
-    indent_sym => "indent"
     right_prompt_sym => "right-prompt"
     category_sym => "category"
     category_wrapline => "mistty--category-wrapline"
+    category_indent => "mistty--category-indent"
 }
 
 /// Cell or text properties.
@@ -805,7 +805,10 @@ fn set_text_property(
             )?;
         }
         RenderProperty::Toggle(ToggleProperty::Indent) => {
-            env.call(put_text_property, (start, end, mistty_skip, indent_sym))?;
+            env.call(
+                put_text_property,
+                (start, end, category_sym, category_indent),
+            )?;
         }
         RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
             env.call(

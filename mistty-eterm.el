@@ -1233,7 +1233,7 @@ BOL and EOL define the region to look in."
     (when (> pos bol)
       (when (= pos eol)
         (setq pos (min pos (+ bol (mistty--previous-line-indent)))))
-      (put-text-property bol pos 'mistty-skip 'indent))
+      (put-text-property bol pos 'category 'mistty--category-indent))
 
     pos))
 

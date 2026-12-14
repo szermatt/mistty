@@ -2,6 +2,9 @@
 // [alacritty_terminal::term::Term] and
 // [alacritty_terminal::term::Grid].
 
+#[cfg(test)]
+mod testing;
+
 use crate::damage::GridDamage;
 use crate::decode;
 use crate::gridext::{CellExt, GridExt, RowExt};
@@ -1938,62 +1941,7 @@ impl Fnv1aHasher {
 mod tests {
     use super::*;
     use crate::testing::row_to_string;
-
-    struct Fixture {
-        vterm: VTerm,
-        processor: VTermProcessor,
-        events: Rc<RefCell<Vec<Event>>>,
-    }
-
-    impl Fixture {
-        fn setup(width: usize, height: usize) -> Self {
-            Self {
-                vterm: VTerm::new(width, height, VTermOptions::default()),
-                processor: VTermProcessor::new(),
-                events: Rc::new(RefCell::new(vec![])),
-            }
-        }
-
-        fn handler(&mut self) -> HandlerProxy<'_, EventAccumulator> {
-            HandlerProxy::new(
-                &mut self.vterm,
-                EventAccumulator {
-                    events: Rc::clone(&self.events),
-                },
-            )
-        }
-
-        fn row_to_string(&self, line: Line) -> String {
-            row_to_string(&self.vterm.grid()[line])
-        }
-
-        fn process_bytes(&mut self, bytes: &[u8]) {
-            self.processor.process_bytes(
-                &mut self.vterm,
-                bytes,
-                EventAccumulator {
-                    events: Rc::clone(&self.events),
-                },
-            );
-        }
-
-        fn scrollback_rows(&self) -> Vec<String> {
-            self.vterm
-                .main_grid()
-                .history_iter()
-                .map(|(_, row)| row)
-                .map(row_to_string)
-                .collect::<Vec<String>>()
-        }
-
-        fn screen_rows(&self) -> Vec<String> {
-            self.vterm
-                .grid()
-                .screen_iter()
-                .map(|(_, r)| row_to_string(r))
-                .collect::<Vec<String>>()
-        }
-    }
+    use testing::Fixture;
 
     #[test]
     fn scrollback_empty() {

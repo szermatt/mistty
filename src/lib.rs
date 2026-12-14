@@ -4,7 +4,6 @@ mod gridext;
 mod input;
 mod kbd;
 mod mouse;
-mod prompt;
 mod render;
 #[cfg(test)]
 pub mod testing;
@@ -13,10 +12,9 @@ mod vterm;
 
 use crate::{
     kbd::EmacsKey,
-    prompt::MovementType,
     render::RenderIndex,
     types::Scrolline,
-    vterm::{VTerm, VTermOptions, VTermProcessor},
+    vterm::{MovementType, VTerm, VTermOptions, VTermProcessor},
 };
 use alacritty_terminal::grid::Dimensions;
 use emacs::{Env, IntoLisp, Result, Value, Vector, defun};

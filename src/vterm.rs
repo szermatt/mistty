@@ -6,16 +6,16 @@ mod changes;
 mod damage;
 mod events;
 mod options;
+mod prompt;
 mod screen;
 #[cfg(test)]
 mod testing;
 mod watcher;
 
-use crate::decode;
 use crate::gridext::GridExt;
-use crate::prompt::{MovementType, Prompt, PromptChange, PromptOptions, PromptSource};
 use crate::types::Scrolline;
 use crate::vterm::changes::ChangeCollector;
+use crate::vterm::prompt::{Prompt, PromptTracker};
 use crate::vterm::screen::SCROLLBACK_SIZE;
 use crate::vterm::watcher::Watcher;
 #[cfg(test)]
@@ -38,6 +38,7 @@ pub(crate) use crate::vterm::changes::MouseMode;
 pub(crate) use crate::vterm::changes::VTermChange;
 pub(crate) use crate::vterm::events::EventProcessor;
 pub(crate) use crate::vterm::options::VTermOptions;
+pub(crate) use crate::vterm::prompt::MovementType;
 pub(crate) use crate::vterm::screen::Screen;
 
 pub(crate) struct VTermProcessor {
@@ -91,18 +92,8 @@ pub(crate) struct VTerm {
     /// Watch for terminal modifications above a given scrolline.
     watcher: Watcher,
 
-    /// Scrolline at which the last PROMPT_SP hack was seen. This is
-    /// the line below the one PROMPT_SP sign would be seen.
-    last_prompt_sp: Scrolline,
-
-    /// Number of consecutive spaces detected and the position right
-    /// after the last of these spaces.
-    spaces: Option<(usize, Point)>,
-
-    /// Current prompt.
-    ///
-    /// May be inactive. Check Prompt.end.
-    current_prompt: Option<Prompt>,
+    /// Track shell prompts and PROMPT_SP sequences.
+    prompts: PromptTracker,
 }
 
 impl VTerm {
@@ -116,9 +107,7 @@ impl VTerm {
             changes: ChangeCollector::new(),
             options,
             watcher: Watcher::new(),
-            last_prompt_sp: Scrolline(0),
-            spaces: None,
-            current_prompt: None,
+            prompts: PromptTracker::new(),
         }
     }
 
@@ -164,7 +153,7 @@ impl VTerm {
     /// Tell VTerm to report modifications above the given `target` scrolline.
     ///
     /// Tracking modification only applies to the main buffer.
-    pub(crate) fn track_modifications_above(&mut self, target: Scrolline) {
+    pub(super) fn track_modifications_above(&mut self, target: Scrolline) {
         self.watcher.track_above(&self.screen, target);
     }
 
@@ -194,18 +183,12 @@ impl VTerm {
     /// Return the scrolline that marks the beginning of the current
     /// prompt or output.
     pub(crate) fn scrollback_boundary(&self) -> Scrolline {
-        self.current_prompt()
-            .map(|p| p.end.unwrap_or(p.start))
-            .unwrap_or(Scrolline(0))
+        self.prompts.scrollback_boundary()
     }
 
     /// Return details about the current prompt
     pub(crate) fn current_prompt(&self) -> Option<&Prompt> {
-        self.current_prompt.as_ref()
-    }
-
-    pub(crate) fn has_active_prompt(&self) -> bool {
-        self.current_prompt.as_ref().is_some_and(|p| p.is_active())
+        self.prompts.current()
     }
 
     /// Start a regexp prompt and make it current, return true if a
@@ -214,13 +197,11 @@ impl VTerm {
     /// The change will *not* be reported in the next call to
     /// [VTerm::collect_changes].
     pub(crate) fn start_regexp_prompt(&mut self, start: Scrolline) -> bool {
-        if self.has_active_prompt() {
-            return false;
+        if let Some(target) = self.prompts.start_regexp_prompt(start) {
+            self.track_modifications_above(target);
+            return true;
         }
-
-        self.set_current_prompt(PromptSource::Regexp, start);
-
-        true
+        false
     }
 
     /// End a regexp prompt.
@@ -228,266 +209,63 @@ impl VTerm {
     /// The change will *not* be reported in the next call to
     /// [VTerm::collect_changes].
     pub(crate) fn end_regexp_prompt(&mut self) {
-        if let Some(prompt) = &mut self.current_prompt
-            && prompt.source == PromptSource::Regexp
-            && prompt.is_active()
-        {
-            let end = prompt.start + 1;
-            prompt.end = Some(end);
-            self.track_modifications_above(end);
+        if let Some(target) = self.prompts.end_regexp_prompt() {
+            self.track_modifications_above(target);
         }
     }
 
-    /// Track consecutive spaces to detect a possible PROMPT_SP hack.
-    ///
-    /// `before` and `after` are the cursor positions right before and
-    /// right after the space was written to the terminal.
     fn report_char(&mut self, c: char, before: Point, after: Point) {
-        if c == ' ' {
-            if let Some((count, prev_after)) = &mut self.spaces
-                && *prev_after == before
-            {
-                *count += 1;
-                *prev_after = after;
-            } else {
-                self.spaces = Some((1, after));
-            }
-        } else if self.spaces.is_some() {
-            self.spaces = None;
-        }
+        self.prompts.report_char(c, before, after);
     }
 
-    /// Handle a carriage return, detecting a possible PROMPT_SP hack.
-    ///
-    /// If a hack is detected, this function cleans up the terminal
-    /// after a trick used to detect output that doesn't end in a
-    /// newline is called prompt sp. That trick consists of outputing
-    /// an optional end-of-line marker, then columns-1 spaces and a
-    /// CR. If we end up still on the same line, the output ended with
-    /// a NL and the whole line, and the marker, is then overwritten.
-    /// If we end up on another line due to line wrap, the previous
-    /// line and the marker stay in the previous line.
-    ///
-    /// This results in a continuation line that shouldn't be
-    /// continued and a large number of newlines, both of which will
-    /// look bad when they enter scrollback.
-    ///
-    /// To work around it, this call transform the fake newline into a
-    /// real one and marks the spaces at the end of the previous line
-    /// as blank.
-    ///
-    /// The cursor should be at the position where the CR is called in
-    /// the prompt-sp sequence, but before it is added.
     fn report_carriage_return(&mut self) {
-        let Some((seen_spaces, after)) = self.spaces.take() else {
-            return;
-        };
-        if after != self.screen.grid().cursor.point
-            || self.screen.mode().contains(TermMode::ALT_SCREEN)
-            || seen_spaces < (self.screen.columns() - 1)
-        {
-            return;
-        }
-
-        self.screen.cleanup_prompt_sp();
-
-        self.last_prompt_sp = self.screen.scrolline_at_cursor();
+        self.prompts.report_carriage_return(&mut self.screen);
     }
 
-    /// React to bracketed paste being set or unset.
     fn set_bracketed_paste(&mut self, value: bool) {
-        if value && !self.screen.mode().intersects(TermMode::BRACKETED_PASTE) {
-            let (mut start, column) = self.screen.scrolline_position_at_cursor();
-
-            // Handle the ZSH case, where BRACKETED_PASTE is turned on
-            // where user input is expected and not at the beginning of
-            // the prompt, like Bash or Fish.
-            if self.last_prompt_sp < start && (start - self.last_prompt_sp) <= 2 && column.0 > 0 {
-                start = self.last_prompt_sp;
-            }
-
-            self.report_prompt(PromptSource::BracketedPaste, start);
-            return;
-        }
-        if !value && self.screen.mode().intersects(TermMode::BRACKETED_PASTE) {
-            let (at_cursor, cursor_column) = self.screen.scrolline_position_at_cursor();
-            let end = if cursor_column.0 == 0 {
-                at_cursor
-            } else {
-                at_cursor + 1
-            };
-            self.end_prompt(PromptSource::BracketedPaste, end);
+        if let Some(target) =
+            self.prompts
+                .set_bracketed_paste(&self.screen, value, &mut self.changes)
+        {
+            self.track_modifications_above(target);
         }
     }
 
     fn osc133_prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
-        if self.screen.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
-        let start = self.screen.scrolline_at_cursor();
-        self.report_prompt(PromptSource::Osc133, start);
-        if Some("1") == args.get("click_events") {
-            // kitty extension, from https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
-            // click_events=2 is not supported here
-            self.update_prompt(PromptOptions {
-                movement_type: Some(MovementType::Click),
-                ..PromptOptions::default()
-            });
-        } else if Some("1") == args.get("special_key") {
-            // also a kitty extension
-            self.update_prompt(PromptOptions {
-                movement_type: Some(MovementType::Multiline),
-                right_key: Some("\x1b[1u".to_string()),
-                left_key: Some("\x1b[1;1u".to_string()),
-                ..PromptOptions::default()
-            });
-        } else {
-            // From https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md
-            match args.get("cl") {
-                Some("line") => self.update_prompt(PromptOptions {
-                    movement_type: Some(MovementType::Line),
-                    ..PromptOptions::default()
-                }),
-                Some("m") => self.update_prompt(PromptOptions {
-                    movement_type: Some(MovementType::Multiline),
-                    ..PromptOptions::default()
-                }),
-                Some("v") | Some("w") => self.update_prompt(PromptOptions {
-                    movement_type: Some(MovementType::Vertical),
-                    ..PromptOptions::default()
-                }),
-                _ => {}
-            }
+        if let Some(target) =
+            self.prompts
+                .osc133_prompt_start(&self.screen, args, &mut self.changes)
+        {
+            self.track_modifications_above(target);
         }
     }
 
     fn osc133_command_start(&mut self) {
-        if self.screen.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
-        if self.has_active_prompt() {
-            let pos = self.screen.scrolline_position_at_cursor();
-            self.update_prompt(PromptOptions {
-                user_input_start: Some(pos),
-                ..PromptOptions::default()
-            });
-        }
+        self.prompts
+            .osc133_command_start(&self.screen, &mut self.changes);
     }
 
-    /// Handle OSC 133 C
     fn osc133_command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
-        if self.screen.mode().contains(TermMode::ALT_SCREEN) {
-            return;
+        if let Some(target) =
+            self.prompts
+                .osc133_command_executed(&self.screen, args, &mut self.changes)
+        {
+            self.track_modifications_above(target);
         }
-        if self.has_active_prompt() {
-            if let Some(s) = args.get("cmdline_url")
-                && let Ok(decoded) = percent_encoding::percent_decode_str(s).decode_utf8()
-            {
-                self.update_prompt(PromptOptions {
-                    cmdline: Some(decoded.to_string()),
-                    ..PromptOptions::default()
-                });
-            } else if let Some(s) = args.get("cmdline")
-                && let Some(decoded) = decode::bash_printf_q(s)
-            {
-                self.update_prompt(PromptOptions {
-                    cmdline: Some(decoded.to_string()),
-                    ..PromptOptions::default()
-                });
-            }
-        }
-        self.osc133_command_end();
     }
 
     fn osc133_command_finished(&mut self, exit_status: Option<u8>) {
-        if self.screen.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
-        let cursor = self.screen.scrolline_at_cursor();
-        self.record(VTermChange::Prompt(PromptChange::CommandFinished(
-            exit_status,
-            cursor,
-        )));
-        self.osc133_command_end();
-    }
-
-    fn osc133_command_end(&mut self) {
-        if self.screen.mode().contains(TermMode::ALT_SCREEN) {
-            return;
-        }
-        let end = self.screen.scrolline_at_cursor();
-        self.end_prompt(PromptSource::Osc133, end);
-    }
-
-    fn report_prompt(&mut self, source: PromptSource, start: Scrolline) {
-        self.current_prompt.take_if(|p| p.is_ended());
-        match &mut self.current_prompt {
-            None => {
-                // Create new
-                self.set_current_prompt(source, start);
-                self.record(VTermChange::Prompt(PromptChange::Start(source, start)));
-            }
-            Some(current) if current.source < source => {
-                // Overwrite
-                current.source = source;
-                current.start = start;
-                self.record(VTermChange::Prompt(PromptChange::StartOrReplace(
-                    source, start,
-                )));
-            }
-            Some(current) if current.source == source && start > current.start => {
-                // Replace
-                self.record(VTermChange::Prompt(PromptChange::End(start)));
-
-                self.set_current_prompt(source, start);
-                self.record(VTermChange::Prompt(PromptChange::Start(source, start)));
-            }
-            _ => {} // Ignore
-        }
-    }
-
-    fn set_current_prompt(&mut self, source: PromptSource, start: Scrolline) {
-        self.current_prompt = Some(Prompt {
-            source,
-            start,
-            end: None,
-            options: PromptOptions::default(),
-        });
-        self.track_modifications_above(start);
-    }
-
-    fn update_prompt(&mut self, options: PromptOptions) {
-        if let Some(current) = &mut self.current_prompt
-            && current.is_active()
+        if let Some(target) =
+            self.prompts
+                .osc133_command_finished(&self.screen, exit_status, &mut self.changes)
         {
-            current.options.apply(&options);
-            self.record(VTermChange::Prompt(PromptChange::Update(options)));
-        }
-    }
-
-    fn end_prompt(&mut self, source: PromptSource, mut end: Scrolline) {
-        if let Some(prompt) = &mut self.current_prompt
-            && prompt.is_active()
-            && prompt.source == source
-        {
-            if prompt.start == end {
-                end += 1;
-            }
-            prompt.end = Some(end);
-            self.record(VTermChange::Prompt(PromptChange::End(end)));
-            self.track_modifications_above(end);
+            self.track_modifications_above(target);
         }
     }
 
     /// End any active prompt. This is called when the terminal is reset.
     fn reset_prompt(&mut self, end: Scrolline) {
-        self.spaces = None;
-        if let Some(prompt) = &mut self.current_prompt
-            && prompt.is_active()
-        {
-            prompt.end = Some(end);
-            self.record(VTermChange::Prompt(PromptChange::End(end)));
-        }
+        self.prompts.reset(end, &mut self.changes);
     }
 }
 
@@ -998,7 +776,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::row_to_string;
+    use crate::vterm::prompt::{PromptChange, PromptOptions, PromptSource};
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
     use testing::Fixture;
@@ -1550,876 +1328,6 @@ mod tests {
     }
 
     #[test]
-    fn process_bytes_multiple_prompt_sp() {
-        let mut fixture = Fixture::setup(10, 3);
-        fixture.process_bytes("a⏎         \r$ b⏎         \r$ ".as_bytes());
-
-        assert_eq!("a⏎", row_to_string(&fixture.vterm.screen().grid()[Line(0)]));
-        assert_eq!("$ b⏎", row_to_string(&fixture.vterm.screen().grid()[Line(1)]));
-        assert_eq!("$ ", row_to_string(&fixture.vterm.screen().grid()[Line(2)]));
-    }
-
-    #[test]
-    fn fix_prompt_sp_full_line() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes("text\r\n⏎                   \r$ ".as_bytes());
-
-        assert_eq!("$ ", fixture.row_to_string(Line(1)));
-    }
-
-    #[test]
-    fn fix_prompt_sp_split_line() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes("text⏎                   \r$ ".as_bytes());
-
-        assert_eq!("text⏎", fixture.row_to_string(Line(0)));
-        assert_eq!("$ ", fixture.row_to_string(Line(1)));
-    }
-
-    #[test]
-    fn fix_prompt_sp_split_across_byte_arrays() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes("text⏎          ".as_bytes());
-        fixture.process_bytes("         ".as_bytes());
-        fixture.process_bytes("\r$ ".as_bytes());
-
-        assert_eq!("text⏎", fixture.row_to_string(Line(0)));
-        assert_eq!("$ ", fixture.row_to_string(Line(1)));
-    }
-
-    #[test]
-    fn fix_multiple_prompt_sp() {
-        let mut fixture = Fixture::setup(20, 10);
-        // This test cover the case where multiple prompt_sp are
-        // processed in the same byte array.
-        fixture.process_bytes(
-            "ok⏎                   \r$ echo ok\nok⏎                   \r$ ".as_bytes(),
-        );
-
-        assert_eq!("ok⏎", fixture.row_to_string(Line(0)));
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(1)));
-        assert_eq!("ok⏎", fixture.row_to_string(Line(2)));
-        assert_eq!("$ ", fixture.row_to_string(Line(3)));
-    }
-
-    #[test]
-    fn detect_bracketed_paste() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b[?2004l");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
-        assert_eq!("ok", fixture.row_to_string(Line(1)));
-        assert_eq!("$ ", fixture.row_to_string(Line(2)));
-
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(2)
-                )),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_after_prompt_sp() {
-        // This is what happens with zsh: first a prompt_sp, then the
-        // prompt, and then, just before user input is expected,
-        // bracketed paste is turned on. There is of course no
-        // prompt_sp before the first prompt.
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"$ \x1b[?2004h");
-        fixture.process_bytes(b"echo ok");
-        fixture.process_bytes(b"\x1b[?2004l\r\n");
-        fixture.process_bytes(b"ok\r\n#                   \r$ ");
-        fixture.process_bytes(b"\x1b[?2004h");
-
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
-        assert_eq!("ok", fixture.row_to_string(Line(1)));
-        assert_eq!("$ ", fixture.row_to_string(Line(2)));
-
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(2)
-                )),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_after_prompt_sp_multiline() {
-        // This is what happens with zsh: first a prompt_sp, then the
-        // prompt, and then, just before user input is expected,
-        // bracketed paste is turned on. There is of course no
-        // prompt_sp before the first prompt.
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"prompt\r\n$ \x1b[?2004h");
-        fixture.process_bytes(b"echo ok");
-        fixture.process_bytes(b"\x1b[?2004l\r\n");
-        fixture.process_bytes(b"ok\r\n#                   \rprompt\r\n$ ");
-        fixture.process_bytes(b"\x1b[?2004h");
-
-        assert_eq!("prompt", fixture.row_to_string(Line(0)));
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(1)));
-        assert_eq!("ok", fixture.row_to_string(Line(2)));
-        assert_eq!("prompt", fixture.row_to_string(Line(3)));
-        assert_eq!("$ ", fixture.row_to_string(Line(4)));
-
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(3)
-                )),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_end_before_nl() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-        fixture.process_bytes(b"echo ok");
-        // bracketed pasted is ended before the final newline of the
-        // prompt is sent.
-        fixture.process_bytes(b"\x1b[?2004l\r\n");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
-        assert_eq!("ok", fixture.row_to_string(Line(1)));
-        assert_eq!("$ ", fixture.row_to_string(Line(2)));
-
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(2)
-                )),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_multiline() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004hmyprompt\r\n> ");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b[?2004l");
-        fixture.process_bytes(b"ok\r\n");
-
-        assert_eq!("myprompt", fixture.row_to_string(Line(0)));
-        assert_eq!("> echo ok", fixture.row_to_string(Line(1)));
-        assert_eq!("ok", fixture.row_to_string(Line(2)));
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_in_alt_screen() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\n$ ");
-
-        fixture.process_bytes(b"\x1b[?1049h"); // alt_screen on
-        fixture.process_bytes(b"\x1b[?2004h"); // bracketed paste on
-        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
-
-        assert_eq!(
-            vec![
-                VTermChange::Fullscreen(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(3)
-                )),
-                VTermChange::Prompt(PromptChange::End(Scrolline(4))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_close_in_alt_screen_uses_main_cursor() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004h$ echo ok\r\n");
-
-        fixture.process_bytes(b"\x1b[?1049h"); // alt screen on
-        fixture.process_bytes(b"a\r\n");
-        fixture.process_bytes(b"b\r\n");
-        fixture.process_bytes(b"c\r\n");
-        fixture.process_bytes(b"d\r\n");
-        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
-
-        assert_eq!(
-            vec![
-                VTermChange::Fullscreen(true),
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                // Only the position on the main screen matter, not
-                // the position on the alt screen.
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b]133;C\x07");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b]133;D;0\x07");
-        fixture.process_bytes(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\");
-
-        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
-        assert_eq!("ok", fixture.row_to_string(Line(1)));
-        assert_eq!("$ ", fixture.row_to_string(Line(2)));
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(2))),
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(2))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(2), Column(2))),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_multiline() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n> \x1b]133;B\x07");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b]133;C\x07");
-
-        assert_eq!("myprompt", fixture.row_to_string(Line(0)));
-        assert_eq!("> echo ok", fixture.row_to_string(Line(1)));
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(1), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_replace_unended_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-        // First prompt starts on line 0, never ended with C or D (e.g. Ctrl-C)
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07^C\r\n");
-        // Duplicate A on the same line is ignored, A on a new line replaces prompt 1
-        fixture.process_bytes(b"\x1b]133;A\x07\x1b]133;A\x07$ \x1b]133;B\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(1), Column(2))),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_created_before_bracketed_paste() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n$ \x1b]133;B\x07\x1b[?2004h");
-        fixture.process_bytes(b"echo ok\x1b[?2004l\r\n");
-        fixture.process_bytes(b"\x1b]133;C\x07");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b]133;D\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(1), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(3))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_overwrites_bracketed_paste() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004hmyprompt\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
-        fixture.process_bytes(b"echo ok\x1b[?2004l\r\n");
-        fixture.process_bytes(b"\x1b]133;C\x07");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b]133;D\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::StartOrReplace(
-                    PromptSource::Osc133,
-                    Scrolline(1)
-                )),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(1), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(3))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_click_events() {
-        let mut fixture = Fixture::setup(20, 10);
-        assert_eq!(None, fixture.vterm.current_prompt());
-
-        // Start prompt with click_events=1
-        fixture.process_bytes(b"\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07");
-
-        // click_events preserved after user_input_start
-        let prompt = fixture
-            .vterm
-            .current_prompt()
-            .expect("should have current prompt");
-        assert_eq!(prompt.source, PromptSource::Osc133);
-        assert_eq!(prompt.start, Scrolline(0));
-        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
-        assert_eq!(
-            prompt.options.user_input_start,
-            Some((Scrolline(0), Column(2)))
-        );
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Click),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07echo ok\r\n\x1b]133;D\x07");
-        let ended = fixture
-            .vterm
-            .current_prompt()
-            .expect("ended prompt should be kept");
-        assert!(ended.is_ended());
-        assert!(!ended.is_active());
-        assert_eq!(ended.end, Some(Scrolline(1)));
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("echo ok".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(1))),
-                VTermChange::Modified(Scrolline(0)),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        // new prompt
-        fixture.process_bytes(b"\x1b]133;A;click_events=1\x07$ ");
-        assert_eq!(
-            Some(MovementType::Click),
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-
-        // Replacing unended prompt on a new line with one without click_events
-        fixture.process_bytes(b"\r\n\x1b]133;A\x07$ ");
-        assert_eq!(
-            None,
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-
-        // Starting a prompt with click_events=0 on a new line
-        fixture.process_bytes(b"\r\n\x1b]133;A;click_events=0\x07$ ");
-        assert_eq!(
-            None,
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-    }
-
-    #[test]
-    fn detect_osc133_special_key() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A;special_key=1\x07$ \x1b]133;B\x07");
-
-        let prompt = fixture
-            .vterm
-            .current_prompt()
-            .expect("should have current prompt");
-        assert_eq!(prompt.options.movement_type, Some(MovementType::Multiline));
-        assert_eq!(prompt.options.left_key.as_deref(), Some("\x1b[1;1u"));
-        assert_eq!(prompt.options.right_key.as_deref(), Some("\x1b[1u"));
-        assert_eq!(
-            prompt.options.user_input_start,
-            Some((Scrolline(0), Column(2)))
-        );
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Multiline),
-                    left_key: Some("\x1b[1;1u".to_string()),
-                    right_key: Some("\x1b[1u".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cl_line() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.process_bytes(b"\x1b]133;A;cl=line\x07$ ");
-        assert_eq!(
-            Some(MovementType::Line),
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Line),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cl_multiline() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.process_bytes(b"\r\n\x1b]133;A;cl=m\x07$ ");
-        assert_eq!(
-            Some(MovementType::Multiline),
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Multiline),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cl_vertical() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.process_bytes(b"\r\n\x1b]133;A;cl=v\x07$ ");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Vertical),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cl_w() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.process_bytes(b"\r\n\x1b]133;A;cl=w\x07$ ");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    movement_type: Some(MovementType::Vertical),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_ignore_unsupported_cl() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\r\n\x1b]133;A;cl=unknown\x07$ ");
-        assert_eq!(
-            None,
-            fixture
-                .vterm
-                .current_prompt()
-                .unwrap()
-                .options
-                .movement_type
-        );
-    }
-
-    #[test]
-    fn detect_osc133_movement_type_prefer_click() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        // click_events=1 takes precedence over special_key=1 and cl=v
-        fixture.process_bytes(b"\x1b]133;A;click_events=1;special_key=1;cl=v\x07$ ");
-        let prompt = fixture.vterm.current_prompt().unwrap();
-        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
-        assert_eq!(prompt.options.left_key, None);
-        assert_eq!(prompt.options.right_key, None);
-    }
-
-    #[test]
-    fn detect_osc133_ignores_alt_screen() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?1049h");
-        assert!(fixture.vterm.screen().mode().contains(TermMode::ALT_SCREEN));
-        fixture.vterm.collect_changes().unwrap();
-
-        fixture.process_bytes(
-            b"\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07echo ok\r\n\x1b]133;C\x07",
-        );
-        assert!(!fixture.vterm.screen().mode().contains(TermMode::MOUSE_REPORT_CLICK));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b]133;D\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("echo ok".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(2))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_percent_encoded_utf8() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        fixture.process_bytes(b"echo\r\n");
-        fixture.process_bytes(
-            b"\x1b]133;C;cmdline_url=echo%20%22hello%20%E4%B8%96%E7%95%8C%22%0A%25\x07",
-        );
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("echo \"hello 世界\"\n%".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_invalid_utf8_and_no_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-        // No active prompt: cmdline_url is ignored.
-        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        // Invalid UTF-8 in cmdline_url: cmdline update is skipped, prompt still ends.
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline_url=%FF\x07");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_bash_q() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        fixture.process_bytes(b"echo ok\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
-        fixture.process_bytes(b"ok\r\n");
-        fixture.process_bytes(b"\x1b]133;D\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("echo ok".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(2))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_bash_q_decode() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(
-            b"\x1b]133;C;cmdline=$'echo \"hello \\344\\270\\226\\347\\225\\214\"\\n%'\x07",
-        );
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("echo \"hello 世界\"\n%".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_bash_q_empty() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=''\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some(String::new()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_url_preferred_over_cmdline() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=from\\ q;cmdline_url=from%20url\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("from url".to_string()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_bash_q_invalid_and_no_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-        // No active prompt: cmdline is ignored.
-        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        // Invalid UTF-8 in cmdline: cmdline update is skipped, prompt still ends.
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=$'\\377'\x07");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        // Unterminated quote in cmdline: cmdline update is skipped, prompt still ends.
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=$'unterminated\x07");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(1), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
     fn move_change_up() -> Result<()> {
         let mut fixture = Fixture::setup(20, 10);
         fixture.process_bytes(b"one\r\n");
@@ -2514,202 +1422,5 @@ mod tests {
         );
 
         Ok(())
-    }
-
-    #[test]
-    fn regexp_prompt_start_and_end() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        assert_eq!(None, fixture.vterm.current_prompt());
-
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(5)));
-        let current = fixture
-            .vterm
-            .current_prompt()
-            .expect("should have current prompt");
-        assert_eq!(current.source, PromptSource::Regexp);
-        assert_eq!(current.start, Scrolline(5));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        // Ignore start_regexp_prompt if there already is one.
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(6)));
-        assert_eq!(fixture.vterm.current_prompt().unwrap().start, Scrolline(5));
-
-        fixture.vterm.end_regexp_prompt();
-        let ended = fixture
-            .vterm
-            .current_prompt()
-            .expect("ended regexp prompt should be kept");
-        assert!(ended.is_ended());
-        assert!(!ended.is_active());
-        assert_eq!(ended.start, Scrolline(5));
-        assert_eq!(ended.end, Some(Scrolline(6)));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(10)));
-        let current = fixture.vterm.current_prompt().unwrap();
-        assert!(current.is_active());
-        assert_eq!(current.start, Scrolline(10));
-    }
-
-    #[test]
-    fn reset_with_ended_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.process_bytes(b"one\r\n");
-        fixture.process_bytes(b"> ");
-
-        fixture
-            .vterm
-            .report_prompt(PromptSource::Osc133, Scrolline(1));
-        assert_eq!(
-            vec![VTermChange::Prompt(PromptChange::Start(
-                PromptSource::Osc133,
-                Scrolline(1)
-            ))],
-            fixture.vterm.collect_changes().unwrap()
-        );
-        fixture.process_bytes(b"echo ok\r\n");
-
-        fixture.vterm.osc133_command_end();
-        assert_eq!(
-            vec![VTermChange::Prompt(PromptChange::End(Scrolline(2)))],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.vterm.reset_prompt(Scrolline(10));
-        let prompt = fixture
-            .vterm
-            .current_prompt()
-            .expect("ended prompt should be kept after reset");
-        assert!(prompt.is_ended());
-        assert_eq!(prompt.end, Some(Scrolline(2)));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn reset_with_no_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture.vterm.reset_prompt(Scrolline(3));
-        assert_eq!(None, fixture.vterm.current_prompt());
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn reset_with_active_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-
-        fixture
-            .vterm
-            .report_prompt(PromptSource::Osc133, Scrolline(0));
-        assert_eq!(
-            vec![VTermChange::Prompt(PromptChange::Start(
-                PromptSource::Osc133,
-                Scrolline(0)
-            ))],
-            fixture.vterm.collect_changes().unwrap()
-        );
-        fixture.vterm.reset_prompt(Scrolline(4));
-        let prompt = fixture
-            .vterm
-            .current_prompt()
-            .expect("ended prompt should be kept after reset");
-        // prompt should be ended be reset
-        assert!(prompt.is_ended());
-        assert_eq!(prompt.end, Some(Scrolline(4)));
-        assert_eq!(
-            vec![VTermChange::Prompt(PromptChange::End(Scrolline(4)))],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn start_regexp_prompt_fails_when_prompt_active() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
-
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
-    }
-
-    #[test]
-    fn detect_osc133_overwrites_regexp_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::StartOrReplace(
-                    PromptSource::Osc133,
-                    Scrolline(0)
-                )),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.vterm.end_regexp_prompt(); // does nothing
-
-        fixture.process_bytes(b"echo ok\r\n\x1b]133;C\x07");
-        assert_eq!(
-            vec![VTermChange::Prompt(PromptChange::End(Scrolline(1)))],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_bracketed_paste_overwrites_regexp_prompt() {
-        let mut fixture = Fixture::setup(20, 10);
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.process_bytes(b"\x1b[?2004h$ ");
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(true),
-                VTermChange::Prompt(PromptChange::StartOrReplace(
-                    PromptSource::BracketedPaste,
-                    Scrolline(0)
-                )),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-
-        fixture.vterm.end_regexp_prompt(); // does nothing
-
-        fixture.process_bytes(b"echo ok\r\n\x1b[?2004l");
-        assert_eq!(
-            vec![
-                VTermChange::BracketedPaste(false),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
     }
 }

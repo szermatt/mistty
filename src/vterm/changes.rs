@@ -1,5 +1,5 @@
-use crate::prompt::PromptChange;
 use crate::types::Scrolline;
+use crate::vterm::prompt::PromptChange;
 use alacritty_terminal::term::TermMode;
 use emacs::{Env, IntoLisp, Result, Value};
 

@@ -754,6 +754,20 @@ This map is active whenever the current buffer is in MisTTY mode."
 (setplist 'mistty--category-indent
           '(mistty-skip indent))
 
+;; Text property category for right prompts.
+;;
+;; The first character of the right prompt is marked with -start and
+;; so doesn't have the field set to not confuse field-aware commands
+;; such as backward-word.
+(setplist 'mistty--category-right-prompt-start
+          '(mistty-skip right-prompt yank-handler (nil "" nil nil)))
+
+(setplist 'mistty--category-right-prompt
+          '(mistty-skip right-prompt yank-handler (nil "" nil nil)
+                        field right-prompt inhibit-line-move-field-capture t
+                        front-sticky (field inhibit-line-move-field-capture)
+                        rear-nonsticky t))
+
 (define-derived-mode mistty-mode fundamental-mode "misTTY" "Line-based TTY."
   :interactive nil
   (setq buffer-read-only nil)
@@ -1836,14 +1850,7 @@ prompt and right prompts."
       ;; of the right prompt to not confuse field-aware commands
       ;; such as backward-word.
       (cl-incf right-prompt-start)
-      (when (> end right-prompt-start)
-        (add-text-properties
-         right-prompt-start end
-         '(field right-prompt
-                 inhibit-line-move-field-capture t
-                 front-sticky (field inhibit-line-move-field-capture)
-                 rear-nonsticky t)))
-        (setq end right-prompt-start))
+      (setq end right-prompt-start))
     (let ((pos end))
       (while (and (eq ?  (char-before pos))
                   (eq 'trailing (get-text-property (1- pos) 'mistty-skip)))

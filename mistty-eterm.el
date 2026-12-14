@@ -1201,8 +1201,10 @@ of the terminal, usually `mistty-alacritty-columns'."
             (cl-decf pos))
           (cl-incf pos)
           (add-text-properties
-           pos eol '(mistty-skip right-prompt
-                                 yank-handler (nil "" nil nil)))
+           pos (1+ pos) '(category mistty--category-right-prompt-start))
+          (when (< (1+ pos) eol)
+            (add-text-properties
+             (1+ pos) eol '(category mistty--category-right-prompt)))
 
           pos)))))
 

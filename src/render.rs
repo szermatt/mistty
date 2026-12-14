@@ -46,10 +46,11 @@ emacs::use_symbols! {
     yank_handler
     mistty_render_tag_sym
     mistty_skip
-    right_prompt_sym => "right-prompt"
     category_sym => "category"
     category_wrapline => "mistty--category-wrapline"
     category_indent => "mistty--category-indent"
+    category_right_prompt => "mistty--category-right-prompt"
+    category_right_prompt_start => "mistty--category-right-prompt-start"
 }
 
 /// Cell or text properties.
@@ -813,8 +814,14 @@ fn set_text_property(
         RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
             env.call(
                 put_text_property,
-                (start, end, mistty_skip, right_prompt_sym),
+                (start, start + 1, category_sym, category_right_prompt_start),
             )?;
+            if (start + 1) < end {
+                env.call(
+                    put_text_property,
+                    (start + 1, end, category_sym, category_right_prompt),
+                )?;
+            }
         }
     }
 

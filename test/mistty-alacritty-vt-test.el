@@ -1364,46 +1364,7 @@
                         "line 8 mod\n")
                        (mistty-test-content :show-property '(existing t) :trim nil)))))))
 
-(mistty-deftest mistty-alacritty-vt-render-mistty-clear (:features mistty-alacritty-vt :shell none)
-  (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
-        (cursor (make-marker)))
-    (ert-with-test-buffer ()
-      (mistty-alacritty-vt-render term cursor 0)
-      (should (equal
-               (concat "<>\n")
-               (mistty-test-content
-                :trim nil
-                :show cursor
-                :show-property '(mistty-clear t))))
-
-      ;; mistty-clear identifies cells that have been explicitly
-      ;; written to. It allows telling cells that contain space from
-      ;; cells that are just empty. It is only written for clear
-      ;; spaces within the line, as clear, trailing spaces are just
-      ;; removed, unless the cursor is on that point.
-      (mistty-alacritty-vt-process-bytes term "\e[2Chello,  \e[2Cworld. \r\n" #'ignore)
-      (goto-char (point-min))
-      (mistty-alacritty-vt-render term cursor 0)
-      (should (equal
-               (concat "[  ]hello,  [  ]world. \n"
-                       "<>\n")
-               (mistty-test-content
-                :trim nil
-                :show cursor
-                :show-property '(mistty-clear t))))
-
-      ;; mistty-clear must be reset when cells are cleared
-      (mistty-alacritty-vt-process-bytes term "\e[H\e[2J" #'ignore)
-      (goto-char (point-min))
-      (mistty-alacritty-vt-render term cursor 0)
-      (should (equal
-               (concat "<>\n")
-               (mistty-test-content
-                :trim nil
-                :show cursor
-                :show-property '(mistty-clear t)))))))
-
-(mistty-deftest mistty-alacritty-vt-render-mistty-clear-not-dim (:features mistty-alacritty-vt :shell none)
+(mistty-deftest mistty-alacritty-vt-render-not-dim (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))
     (ert-with-test-buffer ()
@@ -1414,15 +1375,6 @@
        term "\e[1mf\e[0moo\r\n\e[1mb\e[22mar\r\n\e[2mnot dim\e[0m\r\n" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
 
-      (should (equal
-               (concat "foo\n"
-                       "bar\n"
-                       "not dim\n"
-                       "<>\n")
-               (mistty-test-content
-                :trim nil
-                :show cursor
-                :show-property '(mistty-clear t))))
       (should (equal
                (concat "[f]oo\n"
                        "[b]ar\n"

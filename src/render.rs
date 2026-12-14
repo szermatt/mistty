@@ -1,4 +1,4 @@
-use crate::gridext::{self, CellExt, RowExt};
+use crate::gridext::{CellExt, RowExt};
 use crate::types::Scrolline;
 use crate::vterm::{RenderIndex, VTerm};
 use crate::{gridext::GridExt, types::BufferPos};
@@ -66,7 +66,6 @@ emacs::use_symbols! {
     extend_sym => ":extend"
     term_line_wrap
     yank_handler
-    mistty_clear
     mistty_render_tag_sym
     mistty_skip
     indent_sym => "indent"
@@ -105,9 +104,6 @@ enum ToggleProperty {
     Italic,
     Underline,
 
-    /// Identifies cells that haven't been written to yet.
-    Clear,
-
     /// Skipped spaces at the beginning of a line.
     Indent,
 
@@ -122,7 +118,6 @@ impl ToggleProperty {
         ToggleProperty::Bold,
         ToggleProperty::Italic,
         ToggleProperty::Underline,
-        ToggleProperty::Clear,
     ];
 
     /// Set of properties relevant when writing in the scrollback area.
@@ -139,9 +134,6 @@ impl ToggleProperty {
             ToggleProperty::Bold => Some(flags.intersects(Flags::BOLD)),
             ToggleProperty::Italic => Some(flags.intersects(Flags::ITALIC)),
             ToggleProperty::Underline => Some(flags.intersects(Flags::UNDERLINE)),
-
-            // Flags::DIM is handled specially in this code. See comment on vterm::HandlerProxy.
-            ToggleProperty::Clear => Some(gridext::is_clear(&flags)),
 
             // Special properties not mapped to a flag.
             ToggleProperty::Indent | ToggleProperty::RightPrompt => None,
@@ -453,8 +445,6 @@ impl<'a> Render<'a> {
             if cursor_point.line == line && cursor_point.column == end_col {
                 self.cursor_pos = Some(pos);
             }
-            // A NL is never clear
-            tracker.set_toggle(pos, ToggleProperty::Clear, false);
             if row.is_wrapped() {
                 tracker.add_wrap_line(pos, pos + 1);
             }
@@ -757,9 +747,6 @@ impl PropertyTracker {
                             env.list((false, "", false, false))?,
                         ),
                     )?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Clear) => {
-                    env.call(put_text_property, (start, end, mistty_clear, true))?;
                 }
                 RenderProperty::Toggle(ToggleProperty::Indent) => {
                     env.call(put_text_property, (start, end, mistty_skip, indent_sym))?;

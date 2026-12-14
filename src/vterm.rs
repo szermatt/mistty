@@ -2,6 +2,7 @@
 // [alacritty_terminal::term::Term] and
 // [alacritty_terminal::term::Grid].
 
+mod changes;
 mod events;
 mod options;
 #[cfg(test)]
@@ -12,6 +13,7 @@ use crate::decode;
 use crate::gridext::{CellExt, GridExt, RowExt};
 use crate::prompt::{MovementType, Prompt, PromptChange, PromptOptions, PromptSource};
 use crate::types::Scrolline;
+use crate::vterm::changes::ChangeCollector;
 use crate::vterm::events::EventAccumulator;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Row};
@@ -25,37 +27,16 @@ use alacritty_terminal::vte::ansi::{
     ClearMode, KeyboardModes, KeyboardModesApplyBehavior, ModifyOtherKeys,
 };
 use alacritty_terminal::{Grid, Term};
-use emacs::{Env, IntoLisp, Result, Value};
+use emacs::Result;
 use std::cmp::min;
 use std::{cell::RefCell, rc::Rc};
 
 // re-exports
+#[cfg(test)]
+pub(crate) use crate::vterm::changes::MouseMode;
+pub(crate) use crate::vterm::changes::VTermChange;
 pub(crate) use crate::vterm::events::EventProcessor;
 pub(crate) use crate::vterm::options::VTermOptions;
-
-emacs::use_functions! {
-    nreverse_func => "nreverse"
-}
-emacs::use_symbols! {
-    bracketed_paste_sym => "bracketed-paste"
-    title_sym => "title"
-    kkp_sym => "kkp"
-    app_cursor_sym => "app-cursor"
-    app_keypad_sym => "app-keypad"
-    mouse_sym => "mouse"
-    click_sym => "click"
-    drag_sym => "drag"
-    motion_sym => "motion"
-    nil_sym => "nil"
-    cwd_sym => "cwd"
-    cursor_sym => "cursor"
-    report_focus_sym => "report-focus"
-    fullscreen_sym => "fullscreen"
-    cleared_screen_sym => "cleared-screen"
-    clear_scrollback_sym => "clear-scrollback"
-    modified_sym => "modified"
-    reset_sym => "reset"
-}
 
 /// Size of the scrollback, in lines. There needs to be enough space
 /// to keep scrollback between calls to `write_scrollback`, to not lose data.
@@ -99,103 +80,6 @@ impl VTermProcessor {
     }
 }
 
-/// Changes reported by
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(crate) enum VTermChange {
-    /// Kitty Keyboard protocol enabled or disabled.
-    KittyKeyboard(bool),
-
-    /// Bracketed paste enabled or disabled.
-    BracketedPaste(bool),
-
-    /// Fullscreen (alt screen) mode enabled or disabled.
-    Fullscreen(bool),
-
-    /// Toggle mouse support
-    Mouse(MouseMode),
-
-    /// Set or clear window title.
-    Title(Option<String>),
-
-    /// Set or clear working directory.
-    ///
-    /// The working directory is set as a file: URL
-    Cwd(Option<String>),
-
-    /// Screen has been cleared
-    ClearedScreen,
-
-    /// Scrollback should be cleared from the given scrolline.
-    ClearScrollback(Scrolline),
-
-    /// Terminal has been reset. This is generally accompanied by
-    /// changes for clearing state, such as keyboard mode, bracketed
-    /// paste or clearing the scrollback.
-    Reset,
-
-    /// Show or hide the cursor.
-    ShowCursor(bool),
-
-    /// If true, the application wants focus in/out reported.
-    ReportFocus(bool),
-
-    /// Report that a scrolline above the target scrolline has been
-    /// unexpectedly modified.
-    ///
-    /// The target scrolline is set with
-    /// [VTerm::track_modifications_above].
-    Modified(Scrolline),
-
-    /// Enable or disable Cursor Key Application Mode (DECCKM)
-    ///
-    /// This changes the sequences issued for the arrow keys.
-    AppCursor(bool),
-
-    /// Enable or disable Keypad Application Mode (DECKPAM / DECKPNM)
-    ///
-    /// This changes the sequences issued for the keypad keys.
-    AppKeypad(bool),
-
-    /// Prompt state change.
-    Prompt(PromptChange),
-}
-
-/// Mouse mode reported to the lisp side
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub(crate) enum MouseMode {
-    Off,
-    Click,
-    Drag,
-    Motion,
-}
-
-impl<'e> IntoLisp<'e> for VTermChange {
-    fn into_lisp(self, env: &'e Env) -> Result<Value<'e>> {
-        match self {
-            VTermChange::KittyKeyboard(on) => env.cons(kkp_sym, on),
-            VTermChange::BracketedPaste(on) => env.cons(bracketed_paste_sym, on),
-            VTermChange::Fullscreen(on) => env.cons(fullscreen_sym, on),
-            VTermChange::Mouse(MouseMode::Motion) => env.cons(mouse_sym, motion_sym),
-            VTermChange::Mouse(MouseMode::Drag) => env.cons(mouse_sym, drag_sym),
-            VTermChange::Mouse(MouseMode::Click) => env.cons(mouse_sym, click_sym),
-            VTermChange::Mouse(MouseMode::Off) => env.cons(mouse_sym, nil_sym),
-            VTermChange::Title(None) => env.cons(title_sym, nil_sym),
-            VTermChange::Title(Some(title)) => env.cons(title_sym, title),
-            VTermChange::Cwd(None) => env.cons(cwd_sym, nil_sym),
-            VTermChange::Cwd(Some(url)) => env.cons(cwd_sym, url),
-            VTermChange::ClearedScreen => env.cons(cleared_screen_sym, ()),
-            VTermChange::ClearScrollback(limit) => env.cons(clear_scrollback_sym, limit),
-            VTermChange::Reset => env.cons(reset_sym, ()),
-            VTermChange::ShowCursor(on) => env.cons(cursor_sym, on),
-            VTermChange::ReportFocus(on) => env.cons(report_focus_sym, on),
-            VTermChange::Modified(scrolline) => env.cons(modified_sym, scrolline),
-            VTermChange::AppCursor(on) => env.cons(app_cursor_sym, on),
-            VTermChange::AppKeypad(on) => env.cons(app_keypad_sym, on),
-            VTermChange::Prompt(change) => change.into_lisp(env),
-        }
-    }
-}
-
 /// Virtual Terminal for MisTTY that keeps its data in memory.
 pub(crate) struct VTerm {
     inner: Term<EventAccumulator>,
@@ -223,10 +107,7 @@ pub(crate) struct VTerm {
     extra_damage: GridDamage,
 
     /// Changes to return to the next call to [VTerm::collect_changes].
-    changes: Vec<VTermChange>,
-
-    /// Terminal mode at the time of the last call to [VTerm::collect_changes].
-    last_collected_mode: TermMode,
+    changes: ChangeCollector,
 
     /// Track terminal modifications above a given scrolline.
     modification_tracker: Option<ModificationTracker>,
@@ -283,8 +164,7 @@ impl VTerm {
             base_scrolline: Scrolline(0),
             scrollback_enabled: false,
             extra_damage: GridDamage::new(),
-            last_collected_mode: TermMode::default(),
-            changes: vec![],
+            changes: ChangeCollector::new(),
             options,
             modification_tracker: None,
             last_prompt_sp: Scrolline(0),
@@ -506,7 +386,7 @@ impl VTerm {
 
         // Report the call to the elisp side, so it can delete
         // whatever needs to be deleted from the scrollback on that side.
-        self.changes.push(VTermChange::ClearScrollback(limit));
+        self.record(VTermChange::ClearScrollback(limit));
     }
 
     /// Remove everything but the beginning of the first scrolline
@@ -685,8 +565,7 @@ impl VTerm {
 
     /// Collect events to send back to the lisp side.
     pub(crate) fn collect_changes(&mut self) -> Result<Vec<VTermChange>> {
-        let mut changes = self.collect_mode_changes();
-        changes.append(&mut self.changes);
+        let mut changes = self.changes.collect(*self.mode());
 
         if let Some(modified) = self.detect_modifications() {
             changes.push(VTermChange::Modified(modified));
@@ -699,16 +578,7 @@ impl VTerm {
     ///
     /// The result is a subset of what [collect_changes] returns.
     pub(crate) fn mode_alist(&self) -> Vec<VTermChange> {
-        mode_diff(TermMode::NONE, *self.mode())
-    }
-
-    /// Report changes to [TermMode] since the last call to [VTerm::collect_mode_changes].
-    fn collect_mode_changes(&mut self) -> Vec<VTermChange> {
-        let before = self.last_collected_mode;
-        let mode = *self.mode();
-        self.last_collected_mode = mode;
-
-        mode_diff(before, mode)
+        changes::mode_alist(*self.mode())
     }
 
     /// Clear dead trailing spaces left on `scrolline` after inserting `content`
@@ -786,7 +656,7 @@ impl VTerm {
 
     /// Record a change to report to the next call to [VTerm::collect_changes].
     fn record(&mut self, change: VTermChange) {
-        self.changes.push(change)
+        self.changes.record(change);
     }
 
     /// Hashes of scrollines betwen start (inclusive) and end
@@ -1186,63 +1056,6 @@ fn blank_trailing(row: &mut Row<Cell>) {
         }
         cell.flags.set(Flags::DIM, false);
     }
-}
-
-/// Report changes between `before` and `mode`.
-fn mode_diff(before: TermMode, mode: TermMode) -> Vec<VTermChange> {
-    let mut reports = vec![];
-    let kkp_on = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
-    if kkp_on != before.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL) {
-        reports.push(VTermChange::KittyKeyboard(kkp_on));
-    }
-
-    let bp_on = mode.intersects(TermMode::BRACKETED_PASTE);
-    if bp_on != before.intersects(TermMode::BRACKETED_PASTE) {
-        reports.push(VTermChange::BracketedPaste(bp_on));
-    }
-
-    let fs_on = mode.intersects(TermMode::ALT_SCREEN);
-    if fs_on != before.intersects(TermMode::ALT_SCREEN) {
-        reports.push(VTermChange::Fullscreen(fs_on));
-    }
-
-    let mouse_flags = TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION;
-    let mouse = mode.intersection(mouse_flags);
-    if mouse != before.intersection(mouse_flags) {
-        reports.push(VTermChange::Mouse(
-            if mouse.intersects(TermMode::MOUSE_MOTION) {
-                MouseMode::Motion
-            } else if mouse.intersects(TermMode::MOUSE_DRAG) {
-                MouseMode::Drag
-            } else if mouse.intersects(TermMode::MOUSE_REPORT_CLICK) {
-                MouseMode::Click
-            } else {
-                MouseMode::Off
-            },
-        ));
-    }
-
-    let on = mode.intersects(TermMode::SHOW_CURSOR);
-    if on != before.intersects(TermMode::SHOW_CURSOR) {
-        reports.push(VTermChange::ShowCursor(on));
-    }
-
-    let on = mode.intersects(TermMode::FOCUS_IN_OUT);
-    if on != before.intersects(TermMode::FOCUS_IN_OUT) {
-        reports.push(VTermChange::ReportFocus(on));
-    }
-
-    let on = mode.intersects(TermMode::APP_CURSOR);
-    if on != before.intersects(TermMode::APP_CURSOR) {
-        reports.push(VTermChange::AppCursor(on));
-    }
-
-    let on = mode.intersects(TermMode::APP_KEYPAD);
-    if on != before.intersects(TermMode::APP_KEYPAD) {
-        reports.push(VTermChange::AppKeypad(on));
-    }
-
-    reports
 }
 
 /// Build [Config] for [Term].
@@ -3060,260 +2873,6 @@ mod tests {
         let vterm = &fixture.vterm;
         assert_eq!(Scrolline(3), vterm.base_scrolline());
         vterm.scrolline_range(Scrolline(0), Scrolline(4)).count();
-    }
-
-    #[test]
-    fn collect_mode_changes_kkp() {
-        let mut fixture = Fixture::setup(10, 3);
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[>1u");
-        assert_eq!(
-            vec![VTermChange::KittyKeyboard(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[>8u");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[<u");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[<u");
-        assert_eq!(
-            vec![VTermChange::KittyKeyboard(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_bracketed_paste() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?2004h");
-        assert_eq!(
-            vec![VTermChange::BracketedPaste(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?2004l");
-        assert_eq!(
-            vec![VTermChange::BracketedPaste(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_fullscreen() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?1049h");
-        assert_eq!(
-            vec![VTermChange::Fullscreen(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1049l");
-        assert_eq!(
-            vec![VTermChange::Fullscreen(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_mouse() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?1000h");
-        assert_eq!(
-            vec![VTermChange::Mouse(MouseMode::Click)],
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1002h");
-        assert_eq!(
-            vec![VTermChange::Mouse(MouseMode::Drag)],
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1003h");
-        assert_eq!(
-            vec![VTermChange::Mouse(MouseMode::Motion)],
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1003l");
-        assert_eq!(
-            vec![VTermChange::Mouse(MouseMode::Off)],
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_show_cursor() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        // Cursor is shown by default; enabling it again produces no change.
-        fixture.process_bytes(b"\x1b[?25h");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?25l");
-        assert_eq!(
-            vec![VTermChange::ShowCursor(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?25h");
-        assert_eq!(
-            vec![VTermChange::ShowCursor(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_app_cursor() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?1h");
-        assert_eq!(
-            vec![VTermChange::AppCursor(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1l");
-        assert_eq!(
-            vec![VTermChange::AppCursor(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_app_keypad() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b=");
-        assert_eq!(
-            vec![VTermChange::AppKeypad(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b>");
-        assert_eq!(
-            vec![VTermChange::AppKeypad(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_report_focus() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?1004l");
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1004h");
-        assert_eq!(
-            vec![VTermChange::ReportFocus(true)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-
-        fixture.process_bytes(b"\x1b[?1004l");
-        assert_eq!(
-            vec![VTermChange::ReportFocus(false)],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
-    }
-
-    #[test]
-    fn collect_mode_changes_across_multiple_process_bytes() {
-        let mut fixture = Fixture::setup(10, 3);
-
-        fixture.process_bytes(b"\x1b[?1000h");
-        fixture.process_bytes(b"\x1b[?1002h");
-        fixture.process_bytes(b"\x1b[>1u");
-
-        assert_eq!(
-            vec![
-                VTermChange::KittyKeyboard(true),
-                VTermChange::Mouse(MouseMode::Drag),
-            ],
-            fixture.vterm.collect_mode_changes()
-        );
-        assert_eq!(
-            Vec::<VTermChange>::new(),
-            fixture.vterm.collect_mode_changes()
-        );
     }
 
     #[test]

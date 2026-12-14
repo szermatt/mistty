@@ -3,6 +3,7 @@
 // [alacritty_terminal::term::Grid].
 
 mod events;
+mod options;
 #[cfg(test)]
 mod testing;
 
@@ -16,7 +17,7 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Cell, Flags};
-use alacritty_terminal::term::{Config, Osc52, TermMode};
+use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{
     self, Attr, Handler, NamedPrivateMode, PrivateMode, Processor,
 };
@@ -30,11 +31,10 @@ use std::{cell::RefCell, rc::Rc};
 
 // re-exports
 pub(crate) use crate::vterm::events::EventProcessor;
+pub(crate) use crate::vterm::options::VTermOptions;
 
 emacs::use_functions! {
     nreverse_func => "nreverse"
-    plist_member
-    cadr
 }
 emacs::use_symbols! {
     bracketed_paste_sym => "bracketed-paste"
@@ -55,11 +55,6 @@ emacs::use_symbols! {
     clear_scrollback_sym => "clear-scrollback"
     modified_sym => "modified"
     reset_sym => "reset"
-    colon_allow_clearing_scrollback => ":allow-clearing-scrollback"
-    colon_osc52 => ":osc52"
-    only_copy
-    only_paste
-    copy_paste
 }
 
 /// Size of the scrollback, in lines. There needs to be enough space
@@ -198,48 +193,6 @@ impl<'e> IntoLisp<'e> for VTermChange {
             VTermChange::AppKeypad(on) => env.cons(app_keypad_sym, on),
             VTermChange::Prompt(change) => change.into_lisp(env),
         }
-    }
-}
-
-#[derive(Default, Clone, Debug)]
-pub(crate) struct VTermOptions {
-    pub(crate) osc52: Osc52,
-    pub(crate) allow_clearing_scrollback: bool,
-}
-
-impl VTermOptions {
-    /// Update options from an property list.
-    ///
-    /// Properties:
-    ///  - :osc52 nil|'only-copy|'only-paste|'copy-paste
-    ///  - :allow-clearing-scrollback bool
-    ///
-    /// Unknown properties are ignored.
-    pub(crate) fn apply_plist(&mut self, plist: Value<'_>) -> Result<()> {
-        let env = plist.env;
-
-        let member = env.call(plist_member, (plist, colon_osc52))?;
-        if member.is_not_nil() {
-            let osc52 = env.call(cadr, (member,))?;
-            if !osc52.is_not_nil() {
-                self.osc52 = Osc52::Disabled;
-            } else if osc52 == *only_copy {
-                self.osc52 = Osc52::OnlyCopy;
-            } else if osc52 == *only_paste {
-                self.osc52 = Osc52::OnlyPaste;
-            } else if osc52 == *copy_paste {
-                self.osc52 = Osc52::CopyPaste;
-            } else {
-                let _ = env.call("mistty-log", ("Unknown value for :osc52: '%s'", osc52));
-            };
-        }
-
-        let member = env.call(plist_member, (plist, colon_allow_clearing_scrollback))?;
-        if member.is_not_nil() {
-            self.allow_clearing_scrollback = env.call(cadr, (member,))?.is_not_nil();
-        }
-
-        Ok(())
     }
 }
 

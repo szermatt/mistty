@@ -9,7 +9,7 @@ use qwertty_term_input::{
 
 use emacs::{Env, GlobalRef, Result, Value, Vector};
 
-use crate::{input, vterm::VTerm};
+use crate::input;
 
 emacs::use_functions! {
     numberp
@@ -21,14 +21,14 @@ emacs::use_symbols! {
 
 /// Generate an escape sequence for an Emacs keyboard event.
 pub(crate) fn kitty_key_seq(
-    term: &VTerm,
+    mode: TermMode,
     orig_key: Option<EmacsKey<'_>>,
     mods: Vector,
     base_key: Option<EmacsKey<'_>>,
 ) -> Option<String> {
     let orig_key = orig_key?;
     let base_key = base_key?;
-    let opts = extract_options(term);
+    let opts = extract_options(mode);
     if opts.kitty_flags.to_bits() == 0 {
         return None;
     }
@@ -80,8 +80,7 @@ pub(crate) fn kitty_key_seq(
 }
 
 /// Convert terminal modes to key encoding format.
-fn extract_options(term: &VTerm) -> key_encode::Options {
-    let mode = term.mode();
+fn extract_options(mode: TermMode) -> key_encode::Options {
 
     key_encode::Options {
         cursor_key_application: mode.intersects(TermMode::APP_CURSOR),

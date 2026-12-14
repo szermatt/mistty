@@ -1,4 +1,4 @@
-use crate::{input, vterm::VTerm};
+use crate::{input, vterm::Screen};
 use alacritty_terminal::term::TermMode;
 use emacs::{Value, Vector};
 use qwertty_term_input::{
@@ -22,7 +22,7 @@ emacs::use_symbols! {
 
 /// Translate a mouse event into the appropriate terminal sequence.
 pub(crate) fn mouse_seq(
-    term: &VTerm,
+    screen: &Screen,
     last_cell: &mut Option<(i64, i64)>,
     click_events: bool,
     action: Value<'_>,
@@ -38,7 +38,7 @@ pub(crate) fn mouse_seq(
         // from not having any button pressed.
         Some(b) => Some(button_from_lisp(b)?),
     };
-    let options = extract_options(term, click_events, button.is_some())?;
+    let options = extract_options(screen, click_events, button.is_some())?;
     let mods = input::mods_from_lisp(mods)?;
     let event = Event {
         action,
@@ -59,11 +59,11 @@ pub(crate) fn mouse_seq(
 }
 
 fn extract_options(
-    term: &VTerm,
+    screen: &Screen,
     click_events: bool,
     any_button_pressed: bool,
 ) -> Option<mouse_encode::Options> {
-    let mode = term.mode();
+    let mode = screen.mode();
     let event = if mode.intersects(TermMode::MOUSE_MOTION) {
         MouseEvent::Any
     } else if mode.intersects(TermMode::MOUSE_DRAG) {
@@ -81,8 +81,8 @@ fn extract_options(
         MouseFormat::default()
     };
     let size = Size {
-        screen_width: term.columns() as f64 * CELL_WIDTH as f64,
-        screen_height: term.screen_lines() as f64 * CELL_HEIGHT as f64,
+        screen_width: screen.columns() as f64 * CELL_WIDTH as f64,
+        screen_height: screen.screen_lines() as f64 * CELL_HEIGHT as f64,
         cell_width: CELL_WIDTH as f64,
         cell_height: CELL_HEIGHT as f64,
     };
@@ -137,34 +137,34 @@ mod tests {
         let mut processor = VTermProcessor::new();
 
         // Mouse disabled
-        assert!(extract_options(&vterm, false, true).is_none());
+        assert!(extract_options(vterm.screen(), false, true).is_none());
 
         // click_events
-        let opts = extract_options(&vterm, true, false).unwrap();
+        let opts = extract_options(vterm.screen(), true, false).unwrap();
         assert_eq!(opts.event, MouseEvent::Normal);
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // MOUSE_REPORT_CLICK + click_events
         processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1000h");
-        let opts_with_click = extract_options(&vterm, true, false).unwrap();
+        let opts_with_click = extract_options(vterm.screen(), true, false).unwrap();
         assert_eq!(opts_with_click.event, MouseEvent::Normal);
         assert_eq!(opts_with_click.format, MouseFormat::Sgr);
 
         // MOUSE_DRAG + click_events
         processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1002h");
-        let opts = extract_options(&vterm, true, false).unwrap();
+        let opts = extract_options(vterm.screen(), true, false).unwrap();
         assert_eq!(opts.event, MouseEvent::Button);
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // MOUSE_MOTION + click_events
         processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1003h");
-        let opts = extract_options(&vterm, true, false).unwrap();
+        let opts = extract_options(vterm.screen(), true, false).unwrap();
         assert_eq!(opts.event, MouseEvent::Any);
         assert_eq!(opts.format, MouseFormat::Sgr);
 
         // Terminal enables SGR mouse mode explicitly (\e[?1006h)
         processor.process_bytes_ignore_events(&mut vterm, b"\x1b[?1006h");
-        let opts = extract_options(&vterm, false, false).unwrap();
+        let opts = extract_options(vterm.screen(), false, false).unwrap();
         assert_eq!(opts.format, MouseFormat::Sgr);
     }
 }

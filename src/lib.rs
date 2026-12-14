@@ -1,5 +1,4 @@
 pub(crate) mod color;
-mod damage;
 mod decode;
 mod gridext;
 mod input;
@@ -103,13 +102,13 @@ fn update_options(term: &mut VTermFacade, options_plist: Value<'_>) -> Result<()
 /// This check ignores scrollback.
 #[defun]
 fn screen_is_empty(term: &mut VTermFacade) -> Result<bool> {
-    Ok(term.vterm.screen_is_empty())
+    Ok(term.vterm.screen().screen_is_empty())
 }
 
 /// Return the scrolline that correspond to the top of the screen.
 #[defun]
 fn scrolline_at_screen_top(term: &mut VTermFacade) -> Result<Scrolline> {
-    Ok(term.vterm.scrolline_at_screen_top())
+    Ok(term.vterm.screen().scrolline_at_screen_top())
 }
 
 /// Tell the virtual terminal to track scrollback.
@@ -118,7 +117,7 @@ fn scrolline_at_screen_top(term: &mut VTermFacade) -> Result<Scrolline> {
 /// `mistty-mod-write-scrollback`.
 #[defun]
 fn enable_scrollback(term: &mut VTermFacade) -> Result<()> {
-    term.vterm.enable_scrollback();
+    term.vterm.screen_mut().enable_scrollback();
 
     Ok(())
 }
@@ -126,7 +125,7 @@ fn enable_scrollback(term: &mut VTermFacade) -> Result<()> {
 /// Tell the virtual terminal to stop tracking scrollback.
 #[defun]
 fn disable_scrollback(term: &mut VTermFacade) -> Result<()> {
-    term.vterm.disable_scrollback();
+    term.vterm.screen_mut().disable_scrollback();
 
     Ok(())
 }
@@ -142,7 +141,11 @@ fn terminal_line_for_scrolline<'a>(
     term: &mut VTermFacade,
     scrolline: usize,
 ) -> Result<Value<'a>> {
-    match term.vterm.terminal_line_for_scrolline(Scrolline(scrolline)) {
+    match term
+        .vterm
+        .screen()
+        .terminal_line_for_scrolline(Scrolline(scrolline))
+    {
         Some(line) => line.0.into_lisp(env),
         None => ().into_lisp(env),
     }
@@ -151,7 +154,7 @@ fn terminal_line_for_scrolline<'a>(
 /// Change terminal dimensions
 #[defun]
 fn resize(term: &mut VTermFacade, width: usize, height: usize) -> Result<()> {
-    term.vterm.resize(width, height);
+    term.vterm.screen_mut().resize(width, height);
 
     Ok(())
 }
@@ -231,7 +234,7 @@ fn mode_alist<'a>(env: &'a Env, term: &VTermFacade) -> Result<Value<'a>> {
 /// COLUMN is a column number between 0 and `mistty-mod-last-column`.
 #[defun]
 fn cursor<'a>(env: &'a Env, term: &VTermFacade) -> Result<Value<'a>> {
-    let point = term.vterm.grid().cursor.point;
+    let point = term.vterm.screen().grid().cursor.point;
 
     env.cons(point.line.0, point.column.0)
 }
@@ -246,6 +249,7 @@ fn detect_dead_spaces_after_insert(
     pos_in_line: usize,
 ) -> Result<()> {
     term.vterm
+        .screen_mut()
         .detect_dead_spaces_after_insert(&content, Scrolline(scrolline), pos_in_line);
 
     Ok(())
@@ -254,7 +258,7 @@ fn detect_dead_spaces_after_insert(
 /// Return the number of terminal lines in the scrollback.
 #[defun]
 fn scrollback_line_count(term: &mut VTermFacade) -> Result<usize> {
-    Ok(term.vterm.main_grid().history_size())
+    Ok(term.vterm.screen().main_grid().history_size())
 }
 
 /// Remove everything but the beginning of the first scrolline from
@@ -264,7 +268,7 @@ fn scrollback_line_count(term: &mut VTermFacade) -> Result<usize> {
 /// when called multiple times.
 #[defun]
 fn flush_scrollback(term: &mut VTermFacade) -> Result<()> {
-    term.vterm.flush_scrollback();
+    term.vterm.screen_mut().flush_scrollback();
 
     Ok(())
 }
@@ -297,7 +301,7 @@ pub(crate) fn render<'a>(
 ) -> Result<Value<'a>> {
     let result = render::render(
         env,
-        &mut term.vterm,
+        term.vterm.screen_mut(),
         &mut term.render_index,
         cursor_marker,
         Scrolline(skip_above),
@@ -340,7 +344,7 @@ fn mouse_seq<'a>(
         .map(|p| p.is_active() && p.options.movement_type == Some(MovementType::Click))
         .unwrap_or(false);
     match mouse::mouse_seq(
-        &term.vterm,
+        term.vterm.screen(),
         &mut term.last_mouse_cell,
         click_events,
         action,
@@ -379,7 +383,7 @@ pub(crate) fn kitty_key_seq<'e>(
     base_key: Value<'_>,
 ) -> Result<Value<'e>> {
     match kbd::kitty_key_seq(
-        &term.vterm,
+        *term.vterm.screen().mode(),
         EmacsKey::from(orig_key)?,
         mods,
         EmacsKey::from(base_key)?,

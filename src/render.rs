@@ -1,7 +1,7 @@
 use crate::color;
 use crate::gridext::{CellExt, RowExt};
 use crate::types::Scrolline;
-use crate::vterm::VTerm;
+use crate::vterm::Screen;
 use crate::{gridext::GridExt, types::BufferPos};
 use alacritty_terminal::Grid;
 use alacritty_terminal::grid::{Dimensions, Row};
@@ -120,11 +120,11 @@ impl ToggleProperty {
 /// Write scrollback lines to the current buffer.
 fn write_scrollback<'a>(
     env: &Env,
-    term: &'a VTerm,
+    screen: &'a Screen,
     iter: impl Iterator<Item = &'a Row<Cell>>,
 ) -> Result<usize> {
     let mut as_string = String::with_capacity(
-        term.main_grid().history_size() * (term.main_grid().last_column().0 * 2 + 1),
+        screen.main_grid().history_size() * (screen.main_grid().last_column().0 * 2 + 1),
     );
     let origin = BufferPos::point(env)?;
     let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
@@ -158,24 +158,24 @@ fn write_scrollback<'a>(
 /// Render the state of the terminal in a way Emacs understands.
 pub(crate) fn render<'a>(
     env: &'a Env,
-    vterm: &mut VTerm,
+    screen: &mut Screen,
     render_index: &mut RenderIndex,
     cursor_marker: Value,
     skip_above: Scrolline,
 ) -> Result<Value<'a>> {
-    let screen_top = vterm.scrolline_at_screen_top();
+    let screen_top = screen.scrolline_at_screen_top();
     if skip_above < screen_top {
         write_scrollback(
             env,
-            vterm,
-            vterm
-                .scrolline_range(max(vterm.base_scrolline(), skip_above), screen_top)
+            screen,
+            screen
+                .scrolline_range(max(screen.base_scrolline(), skip_above), screen_top)
                 .map(|(_, row)| row),
         )?;
     }
 
-    let mut render = if vterm.mode().contains(TermMode::ALT_SCREEN) {
-        let mut render = Render::init(env, vterm, render_index)?;
+    let mut render = if screen.mode().contains(TermMode::ALT_SCREEN) {
+        let mut render = Render::init(env, screen, render_index)?;
         render.render_screen()?;
 
         render
@@ -183,16 +183,16 @@ pub(crate) fn render<'a>(
         let first_line = if skip_above <= screen_top {
             // first line may be in history if the screen starts with
             // a continuation line.
-            vterm
+            screen
                 .terminal_line_for_scrolline(screen_top)
                 .unwrap_or(Line(0))
         } else {
-            vterm
+            screen
                 .terminal_line_for_scrolline(skip_above)
-                .unwrap_or(vterm.main_grid().bottommost_line() + 1)
+                .unwrap_or(screen.main_grid().bottommost_line() + 1)
         };
 
-        let mut render = Render::init(env, vterm, render_index)?;
+        let mut render = Render::init(env, screen, render_index)?;
         render.render(first_line)?;
 
         render
@@ -205,7 +205,7 @@ pub(crate) fn render<'a>(
 /// Currently active render operation.
 struct Render<'a> {
     env: &'a Env,
-    term: &'a mut VTerm,
+    screen: &'a mut Screen,
     render_index: &'a mut RenderIndex,
 
     /// Position of the point at the time the render operation
@@ -218,11 +218,11 @@ struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
-    fn init(env: &'a Env, term: &'a mut VTerm, render_index: &'a mut RenderIndex) -> Result<Self> {
+    fn init(env: &'a Env, screen: &'a mut Screen, render_index: &'a mut RenderIndex) -> Result<Self> {
         let start = BufferPos::point(env)?;
         Ok(Self {
             env,
-            term,
+            screen,
             render_index,
             start,
             cursor_pos: None,
@@ -231,7 +231,7 @@ impl<'a> Render<'a> {
 
     /// Render the screen, skipping blank lines at the end (prompt mode).
     fn render(&mut self, first: Line) -> Result<()> {
-        let last_written = last_written_line(self.term.grid()).unwrap_or(Line(0));
+        let last_written = last_written_line(self.screen.grid()).unwrap_or(Line(0));
         self.render_internal(first, last_written)?;
 
         Ok(())
@@ -239,7 +239,7 @@ impl<'a> Render<'a> {
 
     /// Render the whole screen (fullscreen mode).
     fn render_screen(&mut self) -> Result<()> {
-        self.render_internal(Line(0), self.term.grid().bottommost_line())?;
+        self.render_internal(Line(0), self.screen.grid().bottommost_line())?;
         Ok(())
     }
 
@@ -267,10 +267,10 @@ impl<'a> Render<'a> {
         // Since we always want to render the line the cursor is
         // on we might need to render lines past
         // last_line_to_render.
-        let cursor_line = self.term.grid().cursor.point.line;
+        let cursor_line = self.screen.grid().cursor.point.line;
         let actual_last_line = max(last_line_to_render, cursor_line);
 
-        let damage = self.term.damaged_lines();
+        let damage = self.screen.damaged_lines();
         if let Some(damage) = damage
             && self.check_tag(
                 env,
@@ -298,7 +298,7 @@ impl<'a> Render<'a> {
 
             // Trim now unneeded blank lines possibly written in
             // previous operations, to render the cursor line.
-            if actual_last_line < self.term.grid().bottommost_line() {
+            if actual_last_line < self.screen.grid().bottommost_line() {
                 env.call(
                     delete_region,
                     (
@@ -320,7 +320,7 @@ impl<'a> Render<'a> {
         let index = *self.render_index;
         self.write_tag(env, RenderTag::new(index, first_line_to_render))?;
 
-        self.term.reset_damage();
+        self.screen.reset_damage();
 
         Ok(())
     }
@@ -357,7 +357,7 @@ impl<'a> Render<'a> {
     /// position, otherwise it leaves it alone.
     pub(crate) fn render_lines(&mut self, beg: Line, end: Line) -> Result<()> {
         let env = self.env;
-        let grid = self.term.grid();
+        let grid = self.screen.grid();
         let cursor_point = grid.cursor.point;
         let origin = BufferPos::point(env)?;
         let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_TERMINAL);

@@ -26,7 +26,7 @@ impl Fixture {
     }
 
     pub(crate) fn row_to_string(&self, line: Line) -> String {
-        row_to_string(&self.vterm.grid()[line])
+        row_to_string(&self.vterm.screen().grid()[line])
     }
 
     pub(crate) fn process_bytes(&mut self, bytes: &[u8]) {
@@ -36,6 +36,7 @@ impl Fixture {
 
     pub(crate) fn scrollback_rows(&self) -> Vec<String> {
         self.vterm
+            .screen()
             .main_grid()
             .history_iter()
             .map(|(_, row)| row)
@@ -45,6 +46,7 @@ impl Fixture {
 
     pub(crate) fn screen_rows(&self) -> Vec<String> {
         self.vterm
+            .screen()
             .grid()
             .screen_iter()
             .map(|(_, r)| row_to_string(r))

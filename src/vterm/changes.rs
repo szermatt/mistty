@@ -230,7 +230,7 @@ mod tests {
     use crate::vterm::testing::Fixture;
 
     fn collect_mode_changes(fixture: &mut Fixture) -> Vec<VTermChange> {
-        let mode = *fixture.vterm.mode();
+        let mode = *fixture.vterm.screen().mode();
         fixture.vterm.changes.collect_mode_changes(mode)
     }
 

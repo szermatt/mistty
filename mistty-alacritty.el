@@ -1163,8 +1163,7 @@ Newline is only marked if after SYNC-POS."
                (eq ?\n (char-after last-newline)))
       (add-text-properties
        last-newline (point-max)
-       '(mistty-skip empty-lines-at-eob
-                     yank-handler (nil "" nil nil))))))
+       '(category mistty--category-empty-lines-at-eob)))))
 
 (defun mistty--term-alacritty-get-or-create-buf (term)
   "Get TERM's render buffer or create a new one."

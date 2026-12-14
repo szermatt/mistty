@@ -768,6 +768,11 @@ This map is active whenever the current buffer is in MisTTY mode."
                         front-sticky (field inhibit-line-move-field-capture)
                         rear-nonsticky t))
 
+;; Text property category for empty lines at the end of the buffer
+(setplist 'mistty--category-empty-lines-at-eob
+          '(mistty-skip empty-lines-at-eob
+                        yank-handler (nil "" nil nil)))
+
 (define-derived-mode mistty-mode fundamental-mode "misTTY" "Line-based TTY."
   :interactive nil
   (setq buffer-read-only nil)

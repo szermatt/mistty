@@ -1304,8 +1304,9 @@ Start searching after BEG."
                 (eq ?\n (char-before pos)))
       (cl-decf pos))
     (when (< pos (point-max))
-      (add-text-properties pos (point-max)
-                           '(mistty-skip empty-lines-at-eob yank-handler (nil "" nil nil))))))
+      (add-text-properties
+       pos (point-max)
+       '(category mistty--category-empty-lines-at-eob)))))
 
 
 (defun mistty--add-prompt_sp-detection (accum term)

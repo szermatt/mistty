@@ -1,7 +1,8 @@
 use crate::gridext::GridExt;
 use crate::testing::row_to_string;
 use crate::vterm::events::EventAccumulator;
-use crate::vterm::{HandlerProxy, VTerm, VTermOptions, VTermProcessor};
+use crate::vterm::handler::HandlerProxy;
+use crate::vterm::{VTerm, VTermOptions, VTermProcessor};
 use alacritty_terminal::event::Event;
 use alacritty_terminal::index::Line;
 use std::{cell::RefCell, rc::Rc};

@@ -1,3 +1,4 @@
+pub(crate) mod color;
 mod damage;
 mod decode;
 mod gridext;

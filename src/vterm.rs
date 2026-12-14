@@ -2,6 +2,7 @@
 // [alacritty_terminal::term::Term] and
 // [alacritty_terminal::term::Grid].
 
+mod events;
 #[cfg(test)]
 mod testing;
 
@@ -9,30 +10,29 @@ use crate::damage::GridDamage;
 use crate::decode;
 use crate::gridext::{CellExt, GridExt, RowExt};
 use crate::prompt::{MovementType, Prompt, PromptChange, PromptOptions, PromptSource};
-use crate::render;
 use crate::types::Scrolline;
+use crate::vterm::events::EventAccumulator;
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::{Dimensions, Row};
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::{Config, Osc52, TermMode};
+use alacritty_terminal::vte::ansi::{
+    self, Attr, Handler, NamedPrivateMode, PrivateMode, Processor,
+};
 use alacritty_terminal::vte::ansi::{
     ClearMode, KeyboardModes, KeyboardModesApplyBehavior, ModifyOtherKeys,
 };
-use alacritty_terminal::{
-    Grid, Term,
-    event::{Event, EventListener},
-    grid::{Dimensions, Row},
-    index::{Column, Line, Point},
-    term::{
-        ClipboardType, Config, Osc52, TermMode,
-        cell::{Cell, Flags},
-    },
-    vte::ansi::{self, Attr, Color, Handler, NamedPrivateMode, PrivateMode, Processor},
-};
+use alacritty_terminal::{Grid, Term};
 use emacs::{Env, IntoLisp, Result, Value};
 use std::cmp::min;
 use std::{cell::RefCell, rc::Rc};
 
+// re-exports
+pub(crate) use crate::vterm::events::EventProcessor;
+
 emacs::use_functions! {
     nreverse_func => "nreverse"
-    current_kill
-    kill_new
     plist_member
     cadr
 }
@@ -316,9 +316,7 @@ impl VTerm {
     /// Create a new terminal with the given dimensions
     pub(crate) fn new(width: usize, height: usize, options: VTermOptions) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
-        let acc = EventAccumulator {
-            events: Rc::clone(&events),
-        };
+        let acc = EventAccumulator::new(&events);
         let config = build_config(&options, false);
         let dims = VTermDimensions::new(width, height, config.scrolling_history);
         let mut inner = Term::new(config, &dims, acc);
@@ -1237,76 +1235,6 @@ fn blank_trailing(row: &mut Row<Cell>) {
     }
 }
 
-/// Helper for processing events and reporting them to the PTY.
-pub(crate) struct EventProcessor<'e> {
-    env: &'e Env,
-    pty_write_func: Value<'e>,
-}
-impl<'e> EventProcessor<'e> {
-    pub(crate) fn new(env: &'e Env, pty_write_func: Value<'e>) -> Self {
-        Self {
-            env,
-            pty_write_func,
-        }
-    }
-
-    fn internal_send_event(&self, event: Event) -> Result<()> {
-        match event {
-            Event::PtyWrite(data) => {
-                self.pty_write_func.call((data,))?;
-            }
-            Event::ColorRequest(index, rgb_to_seq) => {
-                if let Some(named) = render::named_color_for_color_request(index)
-                    && let Some(color) =
-                        render::to_emacs_color_rgb(self.env, Color::Named(named), true)?
-                {
-                    self.pty_write_func.call((&rgb_to_seq(color),))?;
-                }
-            }
-            Event::ClipboardStore(clipboard, data) => match clipboard {
-                ClipboardType::Clipboard => {
-                    self.env.call(kill_new, (data,))?;
-                }
-                ClipboardType::Selection => {}
-            },
-            Event::ClipboardLoad(clipboard, formatter) => match clipboard {
-                ClipboardType::Clipboard => {
-                    let data: Option<String> = self
-                        .env
-                        .call(current_kill, (0,))
-                        .and_then(|v| v.into_rust())
-                        .unwrap_or(None);
-                    if let Some(data) = data {
-                        let _ = self.pty_write_func.call((formatter(&data),))?;
-                    }
-                }
-                ClipboardType::Selection => {}
-            },
-
-            // Irrelevant
-            Event::MouseCursorDirty | Event::CursorBlinkingChange => {}
-            Event::Wakeup | Event::Bell | Event::Exit | Event::ChildExit(_) => {}
-
-            // Unsupported
-            Event::TextAreaSizeRequest(_) => {}
-
-            // Intercepted in the handler
-            Event::Title(_) => {}
-            Event::ResetTitle => {}
-        }
-
-        Ok(())
-    }
-}
-
-impl<'e> EventListener for EventProcessor<'e> {
-    fn send_event(&self, event: Event) {
-        let _ = self.internal_send_event(event);
-
-        // TODO: forward errors to the lisp layer
-    }
-}
-
 /// Report changes between `before` and `mode`.
 fn mode_diff(before: TermMode, mode: TermMode) -> Vec<VTermChange> {
     let mut reports = vec![];
@@ -1411,17 +1339,6 @@ impl Dimensions for VTermDimensions {
 
     fn columns(&self) -> usize {
         self.width
-    }
-}
-
-/// Accumulate terminal events and return when needed.
-pub(crate) struct EventAccumulator {
-    events: Rc<RefCell<Vec<Event>>>,
-}
-
-impl EventListener for EventAccumulator {
-    fn send_event(&self, event: Event) {
-        self.events.borrow_mut().push(event);
     }
 }
 

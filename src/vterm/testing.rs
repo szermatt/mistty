@@ -1,6 +1,7 @@
 use crate::gridext::GridExt;
 use crate::testing::row_to_string;
-use crate::vterm::{EventAccumulator, HandlerProxy, VTerm, VTermOptions, VTermProcessor};
+use crate::vterm::events::EventAccumulator;
+use crate::vterm::{HandlerProxy, VTerm, VTermOptions, VTermProcessor};
 use alacritty_terminal::event::Event;
 use alacritty_terminal::index::Line;
 use std::{cell::RefCell, rc::Rc};
@@ -21,12 +22,7 @@ impl Fixture {
     }
 
     pub(crate) fn handler(&mut self) -> HandlerProxy<'_, EventAccumulator> {
-        HandlerProxy::new(
-            &mut self.vterm,
-            EventAccumulator {
-                events: Rc::clone(&self.events),
-            },
-        )
+        HandlerProxy::new(&mut self.vterm, EventAccumulator::new(&self.events))
     }
 
     pub(crate) fn row_to_string(&self, line: Line) -> String {
@@ -34,13 +30,8 @@ impl Fixture {
     }
 
     pub(crate) fn process_bytes(&mut self, bytes: &[u8]) {
-        self.processor.process_bytes(
-            &mut self.vterm,
-            bytes,
-            EventAccumulator {
-                events: Rc::clone(&self.events),
-            },
-        );
+        self.processor
+            .process_bytes(&mut self.vterm, bytes, EventAccumulator::new(&self.events));
     }
 
     pub(crate) fn scrollback_rows(&self) -> Vec<String> {

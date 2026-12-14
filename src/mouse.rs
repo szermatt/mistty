@@ -22,13 +22,13 @@ emacs::use_symbols! {
 
 /// Translate a mouse event into the appropriate terminal sequence.
 pub(crate) fn mouse_seq(
-    term: &mut VTerm,
+    term: &VTerm,
+    last_cell: &mut Option<(i64, i64)>,
     click_events: bool,
     action: Value<'_>,
     button: Option<i32>,
     mods: Vector,
-    x: i32,
-    y: i32,
+    (x, y): (i32, i32),
 ) -> Option<Vec<u8>> {
     let action = action_from_lisp(action)?;
     let button = match button {
@@ -50,7 +50,7 @@ pub(crate) fn mouse_seq(
         },
     };
 
-    let encoded = mouse_encode::encode(event, &options, term.last_cell());
+    let encoded = mouse_encode::encode(event, &options, last_cell);
     if encoded.is_empty() {
         None
     } else {

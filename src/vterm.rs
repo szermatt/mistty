@@ -63,26 +63,6 @@ emacs::use_symbols! {
 /// to keep scrollback between calls to `write_scrollback`, to not lose data.
 const SCROLLBACK_SIZE: usize = 100000;
 
-/// Tag identifying a render operation, stored in an Emacs text
-/// property to check whether it's safe to render only the damaged
-/// portions of the terminal.
-#[derive(Copy, Clone, Debug, Default)]
-pub(crate) struct RenderIndex {
-    count: usize,
-}
-
-impl RenderIndex {
-    /// Check whether another tag matches the current one
-    pub(crate) fn matches(&self, other: &Self) -> bool {
-        self.count == other.count
-    }
-
-    /// Increment the tag count.
-    fn increment(&mut self) {
-        self.count = self.count.wrapping_add(1);
-    }
-}
-
 pub(crate) struct VTermProcessor {
     processor: Processor,
 }
@@ -269,7 +249,6 @@ pub(crate) struct VTerm {
     options: VTermOptions,
 
     scrollback_enabled: bool,
-    render_index: RenderIndex,
 
     /// Scrolline that corresponds to the first terminal line
     ///
@@ -286,9 +265,6 @@ pub(crate) struct VTerm {
     /// Always call [VTerm::damaged_lines] and [VTerm::_damage]
     /// instead of the [Term] equivalent.
     extra_damage: GridDamage,
-
-    /// State kept for mouse_encode
-    last_cell: Option<(i64, i64)>,
 
     /// Changes to return to the next call to [VTerm::collect_changes].
     changes: Vec<VTermChange>,
@@ -352,9 +328,7 @@ impl VTerm {
             events,
             base_scrolline: Scrolline(0),
             scrollback_enabled: false,
-            render_index: RenderIndex::default(),
             extra_damage: GridDamage::new(),
-            last_cell: None,
             last_collected_mode: TermMode::default(),
             changes: vec![],
             options,
@@ -783,18 +757,6 @@ impl VTerm {
         mode_diff(before, mode)
     }
 
-    /// Return the tag that identifies the last render operation.
-    pub(crate) fn current_render_index(&self) -> RenderIndex {
-        self.render_index
-    }
-
-    /// Increment and return a tag that identifies a render operation.
-    pub(crate) fn next_render_index(&mut self) -> RenderIndex {
-        self.render_index.increment();
-
-        self.render_index
-    }
-
     /// Clear dead trailing spaces left on `scrolline` after inserting `content`
     /// at character position `pos_in_line` within `scrolline`.
     pub(crate) fn detect_dead_spaces_after_insert(
@@ -866,11 +828,6 @@ impl VTerm {
 
     pub(crate) fn add_damage(&mut self, line: Line) {
         self.extra_damage.add(line);
-    }
-
-    /// Return state for mouse_encode
-    pub(crate) fn last_cell(&mut self) -> &mut Option<(i64, i64)> {
-        &mut self.last_cell
     }
 
     /// Record a change to report to the next call to [VTerm::collect_changes].

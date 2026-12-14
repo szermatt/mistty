@@ -1,6 +1,6 @@
 use crate::gridext::{CellExt, RowExt};
 use crate::types::Scrolline;
-use crate::vterm::{RenderIndex, VTerm};
+use crate::vterm::VTerm;
 use crate::{gridext::GridExt, types::BufferPos};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::{
@@ -183,6 +183,7 @@ fn write_scrollback<'a>(
 pub(crate) fn render<'a>(
     env: &'a Env,
     vterm: &mut VTerm,
+    render_index: &mut RenderIndex,
     cursor_marker: Value,
     skip_above: Scrolline,
 ) -> Result<Value<'a>> {
@@ -198,7 +199,7 @@ pub(crate) fn render<'a>(
     }
 
     let mut render = if vterm.mode().contains(TermMode::ALT_SCREEN) {
-        let mut render = Render::init(env, vterm)?;
+        let mut render = Render::init(env, vterm, render_index)?;
         render.render_screen()?;
 
         render
@@ -215,7 +216,7 @@ pub(crate) fn render<'a>(
                 .unwrap_or(vterm.main_grid().bottommost_line() + 1)
         };
 
-        let mut render = Render::init(env, vterm)?;
+        let mut render = Render::init(env, vterm, render_index)?;
         render.render(first_line)?;
 
         render
@@ -229,6 +230,7 @@ pub(crate) fn render<'a>(
 struct Render<'a> {
     env: &'a Env,
     term: &'a mut VTerm,
+    render_index: &'a mut RenderIndex,
 
     /// Position of the point at the time the render operation
     /// started. This remains valid for the whole operation as no
@@ -240,11 +242,12 @@ struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
-    fn init(env: &'a Env, term: &'a mut VTerm) -> Result<Self> {
+    fn init(env: &'a Env, term: &'a mut VTerm, render_index: &'a mut RenderIndex) -> Result<Self> {
         let start = BufferPos::point(env)?;
         Ok(Self {
             env,
             term,
+            render_index,
             start,
             cursor_pos: None,
         })
@@ -293,10 +296,7 @@ impl<'a> Render<'a> {
 
         let damage = self.term.damaged_lines();
         if let Some(damage) = damage
-            && self.check_tag(
-                env,
-                RenderTag::new(self.term.current_render_index(), first_line_to_render),
-            )?
+            && self.check_tag(env, RenderTag::new(*self.render_index, first_line_to_render))?
         {
             let mut line_at_point = first_line_to_render;
             for line in damage
@@ -337,7 +337,8 @@ impl<'a> Render<'a> {
                 self.render_lines(first_line_to_render, actual_last_line + 1)?;
             }
         }
-        let index = self.term.next_render_index();
+        self.render_index.increment();
+        let index = *self.render_index;
         self.write_tag(env, RenderTag::new(index, first_line_to_render))?;
 
         self.term.reset_damage();
@@ -937,6 +938,26 @@ fn face_color(env: &Env, face: &emacs::OnceGlobalRef, fg: bool) -> Result<String
         )?
         .into_rust()?;
     Ok(hex)
+}
+
+/// Tag identifying a render operation, stored in an Emacs text
+/// property to check whether it's safe to render only the damaged
+/// portions of the terminal.
+#[derive(Copy, Clone, Debug, Default)]
+pub(crate) struct RenderIndex {
+    count: usize,
+}
+
+impl RenderIndex {
+    /// Check whether another tag matches the current one
+    fn matches(&self, other: &Self) -> bool {
+        self.count == other.count
+    }
+
+    /// Increment the tag count.
+    fn increment(&mut self) {
+        self.count = self.count.wrapping_add(1);
+    }
 }
 
 /// Tag identifying a render operation, stored in an Emacs text

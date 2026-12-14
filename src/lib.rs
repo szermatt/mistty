@@ -14,6 +14,7 @@ mod vterm;
 use crate::{
     kbd::EmacsKey,
     prompt::MovementType,
+    render::RenderIndex,
     types::Scrolline,
     vterm::{VTerm, VTermOptions, VTermProcessor},
 };
@@ -30,6 +31,8 @@ emacs::plugin_is_GPL_compatible!();
 pub(crate) struct VTermFacade {
     vterm: VTerm,
     processor: VTermProcessor,
+    render_index: RenderIndex,
+    last_mouse_cell: Option<(i64, i64)>,
 }
 
 impl VTermFacade {
@@ -37,6 +40,8 @@ impl VTermFacade {
         Self {
             vterm,
             processor: VTermProcessor::new(),
+            render_index: RenderIndex::default(),
+            last_mouse_cell: None,
         }
     }
 }
@@ -289,7 +294,13 @@ pub(crate) fn render<'a>(
     cursor_marker: Value,
     skip_above: usize,
 ) -> Result<Value<'a>> {
-    let result = render::render(env, &mut term.vterm, cursor_marker, Scrolline(skip_above))?;
+    let result = render::render(
+        env,
+        &mut term.vterm,
+        &mut term.render_index,
+        cursor_marker,
+        Scrolline(skip_above),
+    )?;
 
     Ok(result)
 }
@@ -328,13 +339,13 @@ fn mouse_seq<'a>(
         .map(|p| p.is_active() && p.options.movement_type == Some(MovementType::Click))
         .unwrap_or(false);
     match mouse::mouse_seq(
-        &mut term.vterm,
+        &term.vterm,
+        &mut term.last_mouse_cell,
         click_events,
         action,
         button,
         mods,
-        x,
-        y,
+        (x, y),
     ) {
         None => Ok(().into_lisp(env)?),
         Some(encoded) => Ok(unsafe { String::from_utf8_unchecked(encoded) }.into_lisp(env)?),

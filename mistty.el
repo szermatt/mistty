@@ -746,6 +746,10 @@ This map is active whenever the current buffer is in MisTTY mode."
 
   "<menu-bar> <mistty-mode-menu>" (cons "MisTTY" mistty-mode-menu))
 
+;; Text property category for wrapped newlines
+(setplist 'mistty--category-wrapline
+          '(term-line-wrap t yank-handler (nil "" nil nil)))
+
 (define-derived-mode mistty-mode fundamental-mode "misTTY" "Line-based TTY."
   :interactive nil
   (setq buffer-read-only nil)

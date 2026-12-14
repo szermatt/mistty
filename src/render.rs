@@ -43,12 +43,13 @@ emacs::use_symbols! {
     foreground_sym => ":foreground"
     background_sym => ":background"
     extend_sym => ":extend"
-    term_line_wrap
     yank_handler
     mistty_render_tag_sym
     mistty_skip
     indent_sym => "indent"
     right_prompt_sym => "right-prompt"
+    category_sym => "category"
+    category_wrapline => "mistty--category-wrapline"
 }
 
 /// Cell or text properties.
@@ -798,15 +799,9 @@ fn set_text_property(
             )?;
         }
         RenderProperty::Wrapline => {
-            env.call(put_text_property, (start, end, term_line_wrap, true))?;
             env.call(
                 put_text_property,
-                (
-                    start,
-                    end,
-                    yank_handler,
-                    env.list((false, "", false, false))?,
-                ),
+                (start, end, category_sym, category_wrapline),
             )?;
         }
         RenderProperty::Toggle(ToggleProperty::Indent) => {

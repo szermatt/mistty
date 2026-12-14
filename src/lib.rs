@@ -197,10 +197,7 @@ fn process_bytes<'e>(
 /// - `(end-prompt ,source ,end)
 #[defun]
 fn collect_changes<'a>(env: &'a Env, term: &mut VTermFacade) -> Result<Value<'a>> {
-    let mut result = to_list(env, term.vterm.collect_changes()?)?;
-    result = build_list(term.processor.collect_prompt_changes(), result)?;
-
-    Ok(result)
+    to_list(env, term.vterm.collect_changes()?)
 }
 
 /// Return a plist of the terminal modes.
@@ -325,12 +322,14 @@ fn mouse_seq<'a>(
     x: i32,
     y: i32,
 ) -> Result<Value<'a>> {
+    let click_events = term
+        .vterm
+        .current_prompt()
+        .map(|p| p.is_active() && p.options.movement_type == Some(MovementType::Click))
+        .unwrap_or(false);
     match mouse::mouse_seq(
         &mut term.vterm,
-        term.processor
-            .current_prompt()
-            .map(|p| p.is_active() && p.options.movement_type == Some(MovementType::Click))
-            .unwrap_or(false),
+        click_events,
         action,
         button,
         mods,
@@ -385,9 +384,7 @@ pub(crate) fn kitty_key_seq<'e>(
 /// `mistty-alacritty-vt-collect-change`.
 #[defun]
 fn start_regexp_prompt(term: &mut VTermFacade, start: usize) -> Result<bool> {
-    Ok(term
-        .processor
-        .start_regexp_prompt(&mut term.vterm, Scrolline(start)))
+    Ok(term.vterm.start_regexp_prompt(Scrolline(start)))
 }
 
 /// End a regexp prompt.
@@ -396,7 +393,7 @@ fn start_regexp_prompt(term: &mut VTermFacade, start: usize) -> Result<bool> {
 /// `mistty-alacritty-vt-collect-change`.
 #[defun]
 fn end_regexp_prompt(term: &mut VTermFacade) -> Result<()> {
-    term.processor.end_regexp_prompt(&mut term.vterm);
+    term.vterm.end_regexp_prompt();
 
     Ok(())
 }

@@ -3,8 +3,9 @@
 // [alacritty_terminal::term::Grid].
 
 use crate::damage::GridDamage;
+use crate::decode;
 use crate::gridext::{CellExt, GridExt, RowExt};
-use crate::prompt::{Prompt, PromptChange, PromptDetector};
+use crate::prompt::{MovementType, Prompt, PromptChange, PromptOptions, PromptSource};
 use crate::render;
 use crate::types::Scrolline;
 use alacritty_terminal::vte::ansi::{
@@ -14,7 +15,7 @@ use alacritty_terminal::{
     Grid, Term,
     event::{Event, EventListener},
     grid::{Dimensions, Row},
-    index::{Column, Line},
+    index::{Column, Line, Point},
     term::{
         ClipboardType, Config, Osc52, TermMode,
         cell::{Cell, Flags},
@@ -84,42 +85,13 @@ impl RenderIndex {
 
 pub(crate) struct VTermProcessor {
     processor: Processor,
-    prompt_detector: PromptDetector,
 }
 
 impl VTermProcessor {
     pub(crate) fn new() -> Self {
         Self {
             processor: Processor::new(),
-            prompt_detector: PromptDetector::new(),
         }
-    }
-
-    /// Return a reference to the current prompt.
-    pub(crate) fn current_prompt(&self) -> Option<&Prompt> {
-        self.prompt_detector.current_prompt()
-    }
-
-    /// Collect all prompts detected in previous calls to [process_bytes].
-    pub(crate) fn collect_prompt_changes(&mut self) -> Vec<PromptChange> {
-        self.prompt_detector.collect()
-    }
-
-    /// Start a regexp prompt and make it current, return true if a
-    /// prompt was created.
-    ///
-    /// The change will *not* be reported in the next call to
-    /// [collect_prompt_change].
-    pub(crate) fn start_regexp_prompt(&mut self, vterm: &mut VTerm, start: Scrolline) -> bool {
-        self.prompt_detector.start_regexp_prompt(vterm, start)
-    }
-
-    /// End a regexp prompt.
-    ///
-    /// The change will *not* be reported in the next call to
-    /// [collect_prompt_change].
-    pub(crate) fn end_regexp_prompt(&mut self, vterm: &mut VTerm) {
-        self.prompt_detector.end_regexp_prompt(vterm)
     }
 
     /// Update the terminal and processor state from the given teminal
@@ -133,7 +105,7 @@ impl VTermProcessor {
         if bytes.is_empty() {
             return;
         }
-        let mut handler = HandlerProxy::new(vterm, &mut self.prompt_detector, listener);
+        let mut handler = HandlerProxy::new(vterm, listener);
         self.processor.advance(&mut handler, bytes);
         handler.flush_events();
     }
@@ -205,6 +177,9 @@ pub(crate) enum VTermChange {
     ///
     /// This changes the sequences issued for the keypad keys.
     AppKeypad(bool),
+
+    /// Prompt state change.
+    Prompt(PromptChange),
 }
 
 /// Mouse mode reported to the lisp side
@@ -238,6 +213,7 @@ impl<'e> IntoLisp<'e> for VTermChange {
             VTermChange::Modified(scrolline) => env.cons(modified_sym, scrolline),
             VTermChange::AppCursor(on) => env.cons(app_cursor_sym, on),
             VTermChange::AppKeypad(on) => env.cons(app_keypad_sym, on),
+            VTermChange::Prompt(change) => change.into_lisp(env),
         }
     }
 }
@@ -322,6 +298,19 @@ pub(crate) struct VTerm {
 
     /// Track terminal modifications above a given scrolline.
     modification_tracker: Option<ModificationTracker>,
+
+    /// Scrolline at which the last PROMPT_SP hack was seen. This is
+    /// the line below the one PROMPT_SP sign would be seen.
+    last_prompt_sp: Scrolline,
+
+    /// Number of consecutive spaces detected and the position right
+    /// after the last of these spaces.
+    spaces: Option<(usize, Point)>,
+
+    /// Current prompt.
+    ///
+    /// May be inactive. Check Prompt.end.
+    current_prompt: Option<Prompt>,
 }
 
 /// Track changes above a given scrolline
@@ -370,6 +359,9 @@ impl VTerm {
             changes: vec![],
             options,
             modification_tracker: None,
+            last_prompt_sp: Scrolline(0),
+            spaces: None,
+            current_prompt: None,
         }
     }
 
@@ -940,6 +932,349 @@ impl VTerm {
 
         None
     }
+
+    /// Return the scrolline that marks the beginning of the current
+    /// prompt or output.
+    pub(crate) fn scrollback_boundary(&self) -> Scrolline {
+        self.current_prompt()
+            .map(|p| p.end.unwrap_or(p.start))
+            .unwrap_or(Scrolline(0))
+    }
+
+    /// Return details about the current prompt
+    pub(crate) fn current_prompt(&self) -> Option<&Prompt> {
+        self.current_prompt.as_ref()
+    }
+
+    pub(crate) fn has_active_prompt(&self) -> bool {
+        self.current_prompt.as_ref().is_some_and(|p| p.is_active())
+    }
+
+    /// Start a regexp prompt and make it current, return true if a
+    /// prompt was created.
+    ///
+    /// The change will *not* be reported in the next call to
+    /// [VTerm::collect_changes].
+    pub(crate) fn start_regexp_prompt(&mut self, start: Scrolline) -> bool {
+        if self.has_active_prompt() {
+            return false;
+        }
+
+        self.set_current_prompt(PromptSource::Regexp, start);
+
+        true
+    }
+
+    /// End a regexp prompt.
+    ///
+    /// The change will *not* be reported in the next call to
+    /// [VTerm::collect_changes].
+    pub(crate) fn end_regexp_prompt(&mut self) {
+        if let Some(prompt) = &mut self.current_prompt
+            && prompt.source == PromptSource::Regexp
+            && prompt.is_active()
+        {
+            let end = prompt.start + 1;
+            prompt.end = Some(end);
+            self.track_modifications_above(end);
+        }
+    }
+
+    /// Track consecutive spaces to detect a possible PROMPT_SP hack.
+    ///
+    /// `before` and `after` are the cursor positions right before and
+    /// right after the space was written to the terminal.
+    fn report_char(&mut self, c: char, before: Point, after: Point) {
+        if c == ' ' {
+            if let Some((count, prev_after)) = &mut self.spaces
+                && *prev_after == before
+            {
+                *count += 1;
+                *prev_after = after;
+            } else {
+                self.spaces = Some((1, after));
+            }
+        } else if self.spaces.is_some() {
+            self.spaces = None;
+        }
+    }
+
+    /// Handle a carriage return, detecting a possible PROMPT_SP hack.
+    ///
+    /// If a hack is detected, this function cleans up the terminal
+    /// after a trick used to detect output that doesn't end in a
+    /// newline is called prompt sp. That trick consists of outputing
+    /// an optional end-of-line marker, then columns-1 spaces and a
+    /// CR. If we end up still on the same line, the output ended with
+    /// a NL and the whole line, and the marker, is then overwritten.
+    /// If we end up on another line due to line wrap, the previous
+    /// line and the marker stay in the previous line.
+    ///
+    /// This results in a continuation line that shouldn't be
+    /// continued and a large number of newlines, both of which will
+    /// look bad when they enter scrollback.
+    ///
+    /// To work around it, this call transform the fake newline into a
+    /// real one and marks the spaces at the end of the previous line
+    /// as blank.
+    ///
+    /// The cursor should be at the position where the CR is called in
+    /// the prompt-sp sequence, but before it is added.
+    fn report_carriage_return(&mut self) {
+        let Some((seen_spaces, after)) = self.spaces.take() else {
+            return;
+        };
+        if after != self.grid().cursor.point
+            || self.mode().contains(TermMode::ALT_SCREEN)
+            || seen_spaces < (self.columns() - 1)
+        {
+            return;
+        }
+
+        self.cleanup_prompt_sp();
+
+        self.last_prompt_sp = self.scrolline_at_cursor();
+    }
+
+    /// Cleanup after a shell's PROMPT-SP hack.
+    ///
+    /// This change marks the spaces issued by the hack as blank, so as not to
+    /// confuse the display.
+    fn cleanup_prompt_sp(&mut self) {
+        let grid = self.grid_mut();
+        let cursor_line = grid.cursor.point.line;
+        if cursor_line == Line(0) {
+            return;
+        }
+
+        let cursor_col = grid.cursor.point.column;
+        let last_column = grid.last_column();
+        let mut damaged_prev_line = false;
+        let prev_line: Line = cursor_line - 1;
+        if cursor_col != last_column {
+            let prev_row = &mut grid[prev_line];
+            if prev_row.is_wrapped() {
+                prev_row[last_column].flags.remove(Flags::WRAPLINE);
+                blank_trailing(prev_row);
+                damaged_prev_line = true;
+            }
+        }
+
+        let row = &mut grid[cursor_line];
+        blank_trailing(row);
+
+        self.add_damage(cursor_line);
+        if damaged_prev_line {
+            self.add_damage(prev_line);
+        }
+    }
+
+    /// React to bracketed paste being set or unset.
+    fn set_bracketed_paste(&mut self, value: bool) {
+        if value && !self.mode().intersects(TermMode::BRACKETED_PASTE) {
+            let (mut start, column) = self.scrolline_position_at_cursor();
+
+            // Handle the ZSH case, where BRACKETED_PASTE is turned on
+            // where user input is expected and not at the beginning of
+            // the prompt, like Bash or Fish.
+            if self.last_prompt_sp < start && (start - self.last_prompt_sp) <= 2 && column.0 > 0 {
+                start = self.last_prompt_sp;
+            }
+
+            self.report_prompt(PromptSource::BracketedPaste, start);
+            return;
+        }
+        if !value && self.mode().intersects(TermMode::BRACKETED_PASTE) {
+            let (at_cursor, cursor_column) = self.scrolline_position_at_cursor();
+            let end = if cursor_column.0 == 0 {
+                at_cursor
+            } else {
+                at_cursor + 1
+            };
+            self.end_prompt(PromptSource::BracketedPaste, end);
+        }
+    }
+
+    fn osc133_prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let start = self.scrolline_at_cursor();
+        self.report_prompt(PromptSource::Osc133, start);
+        if Some("1") == args.get("click_events") {
+            // kitty extension, from https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
+            // click_events=2 is not supported here
+            self.update_prompt(PromptOptions {
+                movement_type: Some(MovementType::Click),
+                ..PromptOptions::default()
+            });
+        } else if Some("1") == args.get("special_key") {
+            // also a kitty extension
+            self.update_prompt(PromptOptions {
+                movement_type: Some(MovementType::Multiline),
+                right_key: Some("\x1b[1u".to_string()),
+                left_key: Some("\x1b[1;1u".to_string()),
+                ..PromptOptions::default()
+            });
+        } else {
+            // From https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md
+            match args.get("cl") {
+                Some("line") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Line),
+                    ..PromptOptions::default()
+                }),
+                Some("m") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    ..PromptOptions::default()
+                }),
+                Some("v") | Some("w") => self.update_prompt(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    fn osc133_command_start(&mut self) {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        if self.has_active_prompt() {
+            let pos = self.scrolline_position_at_cursor();
+            self.update_prompt(PromptOptions {
+                user_input_start: Some(pos),
+                ..PromptOptions::default()
+            });
+        }
+    }
+
+    /// Handle OSC 133 C
+    fn osc133_command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        if self.has_active_prompt() {
+            if let Some(s) = args.get("cmdline_url")
+                && let Ok(decoded) = percent_encoding::percent_decode_str(s).decode_utf8()
+            {
+                self.update_prompt(PromptOptions {
+                    cmdline: Some(decoded.to_string()),
+                    ..PromptOptions::default()
+                });
+            } else if let Some(s) = args.get("cmdline")
+                && let Some(decoded) = decode::bash_printf_q(s)
+            {
+                self.update_prompt(PromptOptions {
+                    cmdline: Some(decoded.to_string()),
+                    ..PromptOptions::default()
+                });
+            }
+        }
+        self.osc133_command_end();
+    }
+
+    fn osc133_command_finished(&mut self, exit_status: Option<u8>) {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let cursor = self.scrolline_at_cursor();
+        self.record(VTermChange::Prompt(PromptChange::CommandFinished(
+            exit_status,
+            cursor,
+        )));
+        self.osc133_command_end();
+    }
+
+    fn osc133_command_end(&mut self) {
+        if self.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let end = self.scrolline_at_cursor();
+        self.end_prompt(PromptSource::Osc133, end);
+    }
+
+    fn report_prompt(&mut self, source: PromptSource, start: Scrolline) {
+        self.current_prompt.take_if(|p| p.is_ended());
+        match &mut self.current_prompt {
+            None => {
+                // Create new
+                self.set_current_prompt(source, start);
+                self.record(VTermChange::Prompt(PromptChange::Start(source, start)));
+            }
+            Some(current) if current.source < source => {
+                // Overwrite
+                current.source = source;
+                current.start = start;
+                self.record(VTermChange::Prompt(PromptChange::StartOrReplace(
+                    source, start,
+                )));
+            }
+            Some(current) if current.source == source && start > current.start => {
+                // Replace
+                self.record(VTermChange::Prompt(PromptChange::End(start)));
+
+                self.set_current_prompt(source, start);
+                self.record(VTermChange::Prompt(PromptChange::Start(source, start)));
+            }
+            _ => {} // Ignore
+        }
+    }
+
+    fn set_current_prompt(&mut self, source: PromptSource, start: Scrolline) {
+        self.current_prompt = Some(Prompt {
+            source,
+            start,
+            end: None,
+            options: PromptOptions::default(),
+        });
+        self.track_modifications_above(start);
+    }
+
+    fn update_prompt(&mut self, options: PromptOptions) {
+        if let Some(current) = &mut self.current_prompt
+            && current.is_active()
+        {
+            current.options.apply(&options);
+            self.record(VTermChange::Prompt(PromptChange::Update(options)));
+        }
+    }
+
+    fn end_prompt(&mut self, source: PromptSource, mut end: Scrolline) {
+        if let Some(prompt) = &mut self.current_prompt
+            && prompt.is_active()
+            && prompt.source == source
+        {
+            if prompt.start == end {
+                end += 1;
+            }
+            prompt.end = Some(end);
+            self.record(VTermChange::Prompt(PromptChange::End(end)));
+            self.track_modifications_above(end);
+        }
+    }
+
+    /// End any active prompt. This is called when the terminal is reset.
+    fn reset_prompt(&mut self, end: Scrolline) {
+        self.spaces = None;
+        if let Some(prompt) = &mut self.current_prompt
+            && prompt.is_active()
+        {
+            prompt.end = Some(end);
+            self.record(VTermChange::Prompt(PromptChange::End(end)));
+        }
+    }
+}
+
+fn blank_trailing(row: &mut Row<Cell>) {
+    for col in (0..row.len()).rev() {
+        let col = Column(col);
+        let cell = &mut row[col];
+        if cell.c != ' ' {
+            break;
+        }
+        cell.flags.set(Flags::DIM, false);
+    }
 }
 
 /// Helper for processing events and reporting them to the PTY.
@@ -1149,17 +1484,12 @@ impl EventListener for EventAccumulator {
 /// require allocating a separate flag for that.
 struct HandlerProxy<'a, L: EventListener> {
     vterm: &'a mut VTerm,
-    prompt_detector: &'a mut PromptDetector,
     listener: L,
 }
 
 impl<'a, L: EventListener> HandlerProxy<'a, L> {
-    fn new(vterm: &'a mut VTerm, prompt_detector: &'a mut PromptDetector, listener: L) -> Self {
-        Self {
-            vterm,
-            prompt_detector,
-            listener,
-        }
+    fn new(vterm: &'a mut VTerm, listener: L) -> Self {
+        Self { vterm, listener }
     }
 
     fn flush_events(&mut self) {
@@ -1172,7 +1502,7 @@ impl<'a, L: EventListener> HandlerProxy<'a, L> {
         let limit = if self.vterm.options.allow_clearing_scrollback {
             Scrolline(0)
         } else {
-            self.prompt_detector.scrollback_boundary()
+            self.vterm.scrollback_boundary()
         };
         self.vterm.clear_scrollback(limit);
     }
@@ -1280,12 +1610,12 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
     fn input(&mut self, c: char) {
         let before = self.vterm.grid().cursor.point;
         self.vterm.inner.input(c);
-        self.prompt_detector
-            .report_char(c, before, self.vterm.grid().cursor.point);
+        let after = self.vterm.grid().cursor.point;
+        self.vterm.report_char(c, before, after);
     }
 
     fn carriage_return(&mut self) {
-        self.prompt_detector.report_carriage_return(self.vterm);
+        self.vterm.report_carriage_return();
         self.vterm.inner.carriage_return();
     }
 
@@ -1369,7 +1699,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
                 // If there is an active prompt, discard everything in
                 // or below the prompt
                 // TODO: Handle prompts starting in scrollback (terminal_line < Line(0)).
-                if let Some(prompt) = self.prompt_detector.current_prompt()
+                if let Some(prompt) = self.vterm.current_prompt()
                     && prompt.is_active()
                     && let Some(terminal_line) =
                         self.vterm.terminal_line_for_scrolline(prompt.start)
@@ -1408,7 +1738,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
         let screen_top = self.vterm.scrolline_at_screen_top();
         let saved_rows = self.vterm.take_history();
 
-        self.prompt_detector.reset(screen_top);
+        self.vterm.reset_prompt(screen_top);
         self.vterm.inner.reset_state();
         self.vterm.restore_history(saved_rows);
         init_grid(self.vterm.inner.grid_mut());
@@ -1436,14 +1766,14 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 
     fn set_private_mode(&mut self, mode: PrivateMode) {
         if let PrivateMode::Named(NamedPrivateMode::BracketedPaste) = mode {
-            self.prompt_detector.set_bracketed_paste(self.vterm, true);
+            self.vterm.set_bracketed_paste(true);
         }
         self.vterm.inner.set_private_mode(mode);
     }
 
     fn unset_private_mode(&mut self, mode: PrivateMode) {
         if let PrivateMode::Named(NamedPrivateMode::BracketedPaste) = mode {
-            self.prompt_detector.set_bracketed_paste(self.vterm, false);
+            self.vterm.set_bracketed_paste(false);
         }
 
         self.vterm.inner.unset_private_mode(mode);
@@ -1592,24 +1922,22 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
 
     /// OSC 133 A
     fn prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
-        self.prompt_detector.osc133_prompt_start(self.vterm, args);
+        self.vterm.osc133_prompt_start(args);
     }
 
     /// OSC 133 B
     fn command_start(&mut self) {
-        self.prompt_detector.osc133_command_start(self.vterm);
+        self.vterm.osc133_command_start();
     }
 
     /// OSC 133 C
     fn command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
-        self.prompt_detector
-            .osc133_command_executed(self.vterm, args);
+        self.vterm.osc133_command_executed(args);
     }
 
     /// OSC 133 D
     fn command_finished(&mut self, exit_status: Option<u8>) {
-        self.prompt_detector
-            .osc133_command_finished(self.vterm, exit_status);
+        self.vterm.osc133_command_finished(exit_status);
     }
 
     /// OSC 7
@@ -1661,9 +1989,9 @@ mod tests {
     }
 
     impl Fixture {
-        fn setup() -> Self {
+        fn setup(width: usize, height: usize) -> Self {
             Self {
-                vterm: VTerm::new(10, 3, VTermOptions::default()),
+                vterm: VTerm::new(width, height, VTermOptions::default()),
                 processor: VTermProcessor::new(),
                 events: Rc::new(RefCell::new(vec![])),
             }
@@ -1672,11 +2000,14 @@ mod tests {
         fn handler(&mut self) -> HandlerProxy<'_, EventAccumulator> {
             HandlerProxy::new(
                 &mut self.vterm,
-                &mut self.processor.prompt_detector,
                 EventAccumulator {
                     events: Rc::clone(&self.events),
                 },
             )
+        }
+
+        fn row_to_string(&self, line: Line) -> String {
+            row_to_string(&self.vterm.grid()[line])
         }
 
         fn process_bytes(&mut self, bytes: &[u8]) {
@@ -1709,7 +2040,7 @@ mod tests {
 
     #[test]
     fn scrollback_empty() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         let vterm = &mut fixture.vterm;
 
         vterm.enable_scrollback();
@@ -1719,7 +2050,7 @@ mod tests {
 
     #[test]
     fn disabled_scrollback() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.vterm.disable_scrollback();
 
@@ -1733,7 +2064,7 @@ mod tests {
 
     #[test]
     fn scrollback_from_grid() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // fill and scroll terminal
@@ -1748,7 +2079,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -1762,7 +2093,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_empty() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // Empty range on empty scrollback
@@ -1789,7 +2120,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_all() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -1813,7 +2144,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_prefix() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -1834,7 +2165,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_middle() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -1855,7 +2186,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_suffix() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -1876,7 +2207,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_with_wrapped_lines() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // "1234567890" (wrapped), "12345" (not wrapped), "line 2" (not wrapped) in grid history
@@ -1902,7 +2233,7 @@ mod tests {
 
     #[test]
     fn erase_scrollback_range_preserves_grid_reflow() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // History: "line 1" (Line(-3)), "line 2" (Line(-2)), "1234567890" (wrapped, Line(-1))
@@ -1925,7 +2256,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Invalid row range")]
     fn erase_scrollback_range_invalid_order() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n");
         fixture.vterm.erase_scrollback_range(Line(-1), Line(-2));
@@ -1934,7 +2265,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Invalid range start")]
     fn erase_scrollback_range_start_too_low() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n");
         fixture.vterm.erase_scrollback_range(Line(-10), Line(0));
@@ -1943,7 +2274,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Invalid range end")]
     fn erase_scrollback_range_end_positive() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n");
         fixture.vterm.erase_scrollback_range(Line(-1), Line(1));
@@ -1951,7 +2282,7 @@ mod tests {
 
     #[test]
     fn test_update_history_shrinks_oldest() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -1971,7 +2302,7 @@ mod tests {
 
     #[test]
     fn test_reflow_wrapped_in_history_on_resize() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"123456789012345\r\nline 2\r\nline 3");
@@ -1989,7 +2320,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_with_limit() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -2033,7 +2364,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_limit_before_base_scrolline() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2058,7 +2389,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_with_wrapped_limit() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // Scrolline 0: "line 1"
@@ -2081,7 +2412,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_without_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2097,7 +2428,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_with_active_prompt() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // Scrollines 0, 1 before prompt; active prompt starts at scrolline 2 and spans into scrollback
@@ -2105,6 +2436,7 @@ mod tests {
             b"line 1\r\nline 2\r\n\x1b]133;A\x07prompt\r\n$ \x1b]133;B\x07cmd1\r\ncmd2\r\ncmd3",
         );
         assert_eq!(3, fixture.vterm.grid().history_size());
+        fixture.vterm.collect_changes().unwrap();
 
         fixture.process_bytes(b"\x1b[3J");
 
@@ -2119,7 +2451,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_with_ended_prompt() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // Scrolline 0: "line 1"
@@ -2129,6 +2461,7 @@ mod tests {
             b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07out 1\r\nout 2\r\nout 3\r\nout 4",
         );
         assert_eq!(3, fixture.vterm.grid().history_size());
+        fixture.vterm.collect_changes().unwrap();
 
         fixture.process_bytes(b"\x1b[3J");
 
@@ -2143,7 +2476,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_with_ended_prompt_on_screen_bottom() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // Scrollines 0, 1 in scrollback; scrollines 2, 3, 4 on screen.
@@ -2153,6 +2486,7 @@ mod tests {
             b"line 1\r\nline 2\r\nline 3\r\nline 4\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\x1b]133;C\x07",
         );
         assert_eq!(2, fixture.vterm.grid().history_size());
+        fixture.vterm.collect_changes().unwrap();
 
         fixture.process_bytes(b"\x1b[3J");
 
@@ -2166,7 +2500,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_allowed_clears_all_scrollback() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.vterm.set_options(VTermOptions {
             allow_clearing_scrollback: true,
@@ -2177,6 +2511,7 @@ mod tests {
             b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07out 1\r\nout 2\r\nout 3",
         );
         assert_eq!(2, fixture.vterm.grid().history_size());
+        fixture.vterm.collect_changes().unwrap();
 
         fixture.process_bytes(b"\x1b[3J");
 
@@ -2190,7 +2525,7 @@ mod tests {
 
     #[test]
     fn clear_scrollback_in_alt_screen() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.vterm.set_options(VTermOptions {
             allow_clearing_scrollback: true,
@@ -2212,7 +2547,7 @@ mod tests {
 
     #[test]
     fn clear_screen_without_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3");
@@ -2235,7 +2570,7 @@ mod tests {
 
     #[test]
     fn clear_screen_empty() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"\x1b[2J");
@@ -2250,10 +2585,11 @@ mod tests {
 
     #[test]
     fn clear_screen_with_prompt_at_top() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"\x1b]133;A\x07prompt\r\n$ \x1b]133;B\x07cmd");
+        fixture.vterm.collect_changes().unwrap();
         fixture.process_bytes(b"\x1b[2J");
 
         let vterm = &mut fixture.vterm;
@@ -2270,10 +2606,11 @@ mod tests {
 
     #[test]
     fn clear_screen_with_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\n\x1b]133;A\x07prompt\r\n$ \x1b]133;B\x07cmd");
+        fixture.vterm.collect_changes().unwrap();
         fixture.process_bytes(b"\x1b[2J");
 
         assert_eq!(vec!["line 1"], fixture.scrollback_rows());
@@ -2290,10 +2627,11 @@ mod tests {
 
     #[test]
     fn clear_screen_with_ended_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07clear\r\n\x1b]133;C\x07");
+        fixture.vterm.collect_changes().unwrap();
         fixture.process_bytes(b"\x1b[2J");
 
         assert_eq!(vec!["$ clear"], fixture.scrollback_rows());
@@ -2310,7 +2648,7 @@ mod tests {
 
     #[test]
     fn reset_clears_scrollback_without_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3");
@@ -2341,10 +2679,11 @@ mod tests {
 
     #[test]
     fn reset_preserves_scrollback_before_active_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07cmd");
+        fixture.vterm.collect_changes().unwrap();
         fixture.process_bytes(b"\x1bc");
 
         assert_eq!(vec!["line 1"], fixture.scrollback_rows());
@@ -2356,12 +2695,13 @@ mod tests {
         assert_eq!(
             vec![
                 VTermChange::ClearScrollback(Scrolline(1)),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Reset
             ],
             vterm.collect_changes().unwrap()
         );
         let prompt = fixture
-            .processor
+            .vterm
             .current_prompt()
             .expect("prompt should be ended, not removed");
         assert!(prompt.is_ended());
@@ -2370,11 +2710,12 @@ mod tests {
 
     #[test]
     fn reset_preserves_scrollback_before_ended_prompt() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture
             .process_bytes(b"line 1\r\n\x1b]133;A\x07$ \x1b]133;B\x07reset\r\n\x1b]133;C\x07out");
+        fixture.vterm.collect_changes().unwrap();
         fixture.process_bytes(b"\x1bc");
 
         assert_eq!(vec!["line 1", "$ reset"], fixture.scrollback_rows());
@@ -2397,7 +2738,7 @@ mod tests {
 
     #[test]
     fn reset_clears_scrollback_when_allowed() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.vterm.set_options(VTermOptions {
             allow_clearing_scrollback: true,
@@ -2426,7 +2767,7 @@ mod tests {
 
     #[test]
     fn reset_resets_modes() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(
             b"\x1b[?1049h\x1b[?2004h\x1b[>1u\x1b[?1000h\x1b[?25l\x1b[?1004h]\x1b[?1h\x1b=",
@@ -2441,6 +2782,10 @@ mod tests {
                 VTermChange::ReportFocus(true),
                 VTermChange::AppCursor(true),
                 VTermChange::AppKeypad(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
             ],
             fixture.vterm.collect_changes().unwrap()
         );
@@ -2457,6 +2802,7 @@ mod tests {
                 VTermChange::AppCursor(false),
                 VTermChange::AppKeypad(false),
                 VTermChange::ClearScrollback(Scrolline(0)),
+                VTermChange::Prompt(PromptChange::End(Scrolline(0))),
                 VTermChange::Reset,
             ],
             fixture.vterm.collect_changes().unwrap()
@@ -2465,7 +2811,7 @@ mod tests {
 
     #[test]
     fn reset_preserves_scrollback_larger_than_screen_height() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -2485,7 +2831,7 @@ mod tests {
 
     #[test]
     fn reset_in_alt_screen_preserves_scrollback() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -2512,7 +2858,7 @@ mod tests {
 
     #[test]
     fn screen_top_scrolline_with_history() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         // 3 scrollines/5 terminal lines
@@ -2531,7 +2877,7 @@ mod tests {
 
     #[test]
     fn screen_top_scrolline_after_clear_scrollback() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2557,7 +2903,7 @@ mod tests {
 
     #[test]
     fn scrolline_at_cursor_with_wrapped_lines() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"line 1\r\n12345");
         assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
@@ -2577,7 +2923,7 @@ mod tests {
 
     #[test]
     fn scrolline_position_at_cursor_wrapped_into_scrollback() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"a\r\nb\r\n12345678901234567890abc");
@@ -2590,7 +2936,7 @@ mod tests {
 
     #[test]
     fn scrolline_at_cursor_in_alt_screen() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"line 1\r\n1234567890abc");
         assert_eq!(Scrolline(1), fixture.vterm.scrolline_at_cursor());
@@ -2623,7 +2969,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_screen() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.process_bytes(b"line 1\r\nline 2\r\n");
 
         let vterm = &mut fixture.vterm;
@@ -2646,7 +2992,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_within_history() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2682,7 +3028,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_out_of_bounds() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2700,7 +3046,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_in_alt_screen() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.process_bytes(b"\x1b[?1049halt 1\r\nalt 2\r\n");
 
         let vterm = &mut fixture.vterm;
@@ -2723,7 +3069,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_in_alt_screen_with_history() {
-        let mut fixture = Fixture::setup(); // 10x3
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
@@ -2759,7 +3105,7 @@ mod tests {
 
     #[test]
     fn terminal_line_for_scrolline_in_alt_screen_with_wrapped_lines() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.vterm.enable_scrollback();
 
@@ -2788,7 +3134,7 @@ mod tests {
 
     #[test]
     fn scrolline_with_wrapped_lines() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.vterm.enable_scrollback();
 
@@ -2824,7 +3170,7 @@ mod tests {
 
     #[test]
     fn scrolline_range() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
 
         fixture.process_bytes(
@@ -2848,7 +3194,7 @@ mod tests {
 
     #[test]
     fn scrolline_range_with_wrapped_lines() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.vterm.enable_scrollback();
 
@@ -2887,7 +3233,7 @@ mod tests {
 
     #[test]
     fn scrolline_range_empty() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
 
@@ -2898,7 +3244,7 @@ mod tests {
 
     #[test]
     fn scrolline_range_end_beyond_available() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.process_bytes(b"line 1\r\nline 2\r\n");
 
         // return available rows up to the end
@@ -2920,7 +3266,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn scrolline_range_inverted() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
 
@@ -2931,7 +3277,7 @@ mod tests {
     #[test]
     #[should_panic]
     fn scrolline_range_before_base() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\n");
         fixture.vterm.clear_scrollback(Scrolline(0));
@@ -2943,7 +3289,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_kkp() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         assert_eq!(
             Vec::<VTermChange>::new(),
             fixture.vterm.collect_mode_changes()
@@ -2984,7 +3330,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_bracketed_paste() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?2004h");
         assert_eq!(
@@ -3009,7 +3355,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_fullscreen() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?1049h");
         assert_eq!(
@@ -3034,7 +3380,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_mouse() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?1000h");
         assert_eq!(
@@ -3063,7 +3409,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_show_cursor() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         // Cursor is shown by default; enabling it again produces no change.
         fixture.process_bytes(b"\x1b[?25h");
@@ -3095,7 +3441,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_app_cursor() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?1h");
         assert_eq!(
@@ -3120,7 +3466,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_app_keypad() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b=");
         assert_eq!(
@@ -3145,7 +3491,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_report_focus() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?1004l");
         assert_eq!(
@@ -3176,7 +3522,7 @@ mod tests {
 
     #[test]
     fn collect_mode_changes_across_multiple_process_bytes() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
 
         fixture.process_bytes(b"\x1b[?1000h");
         fixture.process_bytes(b"\x1b[?1002h");
@@ -3197,7 +3543,7 @@ mod tests {
 
     #[test]
     fn process_bytes_multiple_prompt_sp() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.process_bytes("a⏎         \r$ b⏎         \r$ ".as_bytes());
 
         assert_eq!("a⏎", row_to_string(&fixture.vterm.grid()[Line(0)]));
@@ -3207,7 +3553,7 @@ mod tests {
 
     #[test]
     fn track_modifications_above() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4");
 
@@ -3241,7 +3587,7 @@ mod tests {
 
     #[test]
     fn track_modifications_above_wrapped_line() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 5);
         fixture.process_bytes(b"0123456789wrapped\r\nshort 1\r\nshort 2");
 
@@ -3279,7 +3625,7 @@ mod tests {
 
     #[test]
     fn track_modifications_above_at_or_below_target_ignored() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\nline 4");
 
@@ -3300,7 +3646,7 @@ mod tests {
 
     #[test]
     fn track_modifications_above_earliest_modification_reported() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 5);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4");
 
@@ -3319,7 +3665,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_restricted_multiple_times() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 6);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
 
@@ -3341,7 +3687,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_restriction_preserves_earlier_modifications() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 6);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
 
@@ -3362,7 +3708,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_expanded_multiple_times() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 6);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
 
@@ -3382,7 +3728,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_expansion_preserves_earlier_modifications() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 6);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
 
@@ -3406,7 +3752,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_oscillates() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 6);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
 
@@ -3436,7 +3782,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_changes_with_wrapped_lines() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 7);
         fixture.process_bytes(b"0123456789wrap0\r\n0123456789wrap1\r\nline 2\r\nline 3");
         assert_eq!(
@@ -3477,7 +3823,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_changes_across_scrolling() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.enable_scrollback();
         fixture.vterm.resize(10, 3);
 
@@ -3504,7 +3850,7 @@ mod tests {
 
     #[test]
     fn track_modifications_target_changes_with_alt_screen() -> Result<()> {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
         fixture.process_bytes(b"line 0\r\nline 1\r\nline 2\r\nline 3");
 
@@ -3536,7 +3882,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_newline() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         // Simulate "$ echo \"hello, " followed by 18 dead spaces
         fixture.process_bytes(b"$ echo \"hello,                   \r\nworld, andthe rest");
@@ -3556,7 +3902,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_keeps_real_trailing_spaces() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         // Simulate "world, and" followed by 8 spaces (1 real, 7 dead)
         fixture.process_bytes(b"$ echo \"hello, \r\nworld, and        \r\nthe rest");
@@ -3573,7 +3919,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_with_text_before_newline() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         fixture.process_bytes(b"$ echo foo     \r\nbar");
         fixture.vterm.damaged_lines();
@@ -3589,7 +3935,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_no_newline_is_noop() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         fixture.process_bytes(b"$ echo \"hello,    \r\nnext");
         fixture.vterm.damaged_lines();
@@ -3609,7 +3955,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_no_dead_spaces_is_noop() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         fixture.process_bytes(b"world, and \r\nthe rest");
         fixture.vterm.damaged_lines();
@@ -3626,7 +3972,7 @@ mod tests {
 
     #[test]
     fn detect_dead_spaces_after_insert_wide_chars() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(40, 4);
         // "e\u{030A}a\u{0300} \u{5BDB}\u{5BDB} " (5 cells, 7 chars: 'e'+'\u{030A}', 'a'+'\u{0300}', ' ', '寬', '寬', ' ') + 4 dead spaces
         fixture.process_bytes("e\u{030A}a\u{0300} \u{5BDB}\u{5BDB}     \r\nnext".as_bytes());
@@ -3658,7 +4004,7 @@ mod tests {
 
     #[test]
     fn screen_is_empty_initial_and_whitespace() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
 
         assert!(fixture.vterm.screen_is_empty());
@@ -3669,7 +4015,7 @@ mod tests {
 
     #[test]
     fn screen_is_empty_with_content_and_clear() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
 
         fixture.process_bytes(b"\r\n\r\n   x");
@@ -3682,7 +4028,7 @@ mod tests {
 
     #[test]
     fn screen_is_empty_ignores_scrollback() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 3);
         fixture.vterm.enable_scrollback();
 
@@ -3697,7 +4043,7 @@ mod tests {
 
     #[test]
     fn screen_is_empty_alt_screen() {
-        let mut fixture = Fixture::setup();
+        let mut fixture = Fixture::setup(10, 3);
         fixture.vterm.resize(10, 4);
 
         fixture.process_bytes(b"main screen");
@@ -3713,5 +4059,1159 @@ mod tests {
         // Leaving alt screen restores non-empty main screen
         fixture.process_bytes(b"\x1b[?1049l");
         assert!(!fixture.vterm.screen_is_empty());
+    }
+
+    #[test]
+    fn fix_prompt_sp_full_line() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes("text\r\n⏎                   \r$ ".as_bytes());
+
+        assert_eq!("$ ", fixture.row_to_string(Line(1)));
+    }
+
+    #[test]
+    fn fix_prompt_sp_split_line() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes("text⏎                   \r$ ".as_bytes());
+
+        assert_eq!("text⏎", fixture.row_to_string(Line(0)));
+        assert_eq!("$ ", fixture.row_to_string(Line(1)));
+    }
+
+    #[test]
+    fn fix_prompt_sp_split_across_byte_arrays() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes("text⏎          ".as_bytes());
+        fixture.process_bytes("         ".as_bytes());
+        fixture.process_bytes("\r$ ".as_bytes());
+
+        assert_eq!("text⏎", fixture.row_to_string(Line(0)));
+        assert_eq!("$ ", fixture.row_to_string(Line(1)));
+    }
+
+    #[test]
+    fn fix_multiple_prompt_sp() {
+        let mut fixture = Fixture::setup(20, 10);
+        // This test cover the case where multiple prompt_sp are
+        // processed in the same byte array.
+        fixture.process_bytes(
+            "ok⏎                   \r$ echo ok\nok⏎                   \r$ ".as_bytes(),
+        );
+
+        assert_eq!("ok⏎", fixture.row_to_string(Line(0)));
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(1)));
+        assert_eq!("ok⏎", fixture.row_to_string(Line(2)));
+        assert_eq!("$ ", fixture.row_to_string(Line(3)));
+    }
+
+    #[test]
+    fn detect_bracketed_paste() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b[?2004l");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
+        assert_eq!("ok", fixture.row_to_string(Line(1)));
+        assert_eq!("$ ", fixture.row_to_string(Line(2)));
+
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(2)
+                )),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_after_prompt_sp() {
+        // This is what happens with zsh: first a prompt_sp, then the
+        // prompt, and then, just before user input is expected,
+        // bracketed paste is turned on. There is of course no
+        // prompt_sp before the first prompt.
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"$ \x1b[?2004h");
+        fixture.process_bytes(b"echo ok");
+        fixture.process_bytes(b"\x1b[?2004l\r\n");
+        fixture.process_bytes(b"ok\r\n#                   \r$ ");
+        fixture.process_bytes(b"\x1b[?2004h");
+
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
+        assert_eq!("ok", fixture.row_to_string(Line(1)));
+        assert_eq!("$ ", fixture.row_to_string(Line(2)));
+
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(2)
+                )),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_after_prompt_sp_multiline() {
+        // This is what happens with zsh: first a prompt_sp, then the
+        // prompt, and then, just before user input is expected,
+        // bracketed paste is turned on. There is of course no
+        // prompt_sp before the first prompt.
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"prompt\r\n$ \x1b[?2004h");
+        fixture.process_bytes(b"echo ok");
+        fixture.process_bytes(b"\x1b[?2004l\r\n");
+        fixture.process_bytes(b"ok\r\n#                   \rprompt\r\n$ ");
+        fixture.process_bytes(b"\x1b[?2004h");
+
+        assert_eq!("prompt", fixture.row_to_string(Line(0)));
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(1)));
+        assert_eq!("ok", fixture.row_to_string(Line(2)));
+        assert_eq!("prompt", fixture.row_to_string(Line(3)));
+        assert_eq!("$ ", fixture.row_to_string(Line(4)));
+
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(3)
+                )),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_end_before_nl() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+        fixture.process_bytes(b"echo ok");
+        // bracketed pasted is ended before the final newline of the
+        // prompt is sent.
+        fixture.process_bytes(b"\x1b[?2004l\r\n");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
+        assert_eq!("ok", fixture.row_to_string(Line(1)));
+        assert_eq!("$ ", fixture.row_to_string(Line(2)));
+
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(2)
+                )),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_multiline() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004hmyprompt\r\n> ");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b[?2004l");
+        fixture.process_bytes(b"ok\r\n");
+
+        assert_eq!("myprompt", fixture.row_to_string(Line(0)));
+        assert_eq!("> echo ok", fixture.row_to_string(Line(1)));
+        assert_eq!("ok", fixture.row_to_string(Line(2)));
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_in_alt_screen() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"line 1\r\nline 2\r\nline 3\r\n$ ");
+
+        fixture.process_bytes(b"\x1b[?1049h"); // alt_screen on
+        fixture.process_bytes(b"\x1b[?2004h"); // bracketed paste on
+        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
+
+        assert_eq!(
+            vec![
+                VTermChange::Fullscreen(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(3)
+                )),
+                VTermChange::Prompt(PromptChange::End(Scrolline(4))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_close_in_alt_screen_uses_main_cursor() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004h$ echo ok\r\n");
+
+        fixture.process_bytes(b"\x1b[?1049h"); // alt screen on
+        fixture.process_bytes(b"a\r\n");
+        fixture.process_bytes(b"b\r\n");
+        fixture.process_bytes(b"c\r\n");
+        fixture.process_bytes(b"d\r\n");
+        fixture.process_bytes(b"\x1b[?2004l"); // bracketed paste off
+
+        assert_eq!(
+            vec![
+                VTermChange::Fullscreen(true),
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                // Only the position on the main screen matter, not
+                // the position on the alt screen.
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b]133;C\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D;0\x07");
+        fixture.process_bytes(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\");
+
+        assert_eq!("$ echo ok", fixture.row_to_string(Line(0)));
+        assert_eq!("ok", fixture.row_to_string(Line(1)));
+        assert_eq!("$ ", fixture.row_to_string(Line(2)));
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(2))),
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(2))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(2), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_multiline() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n> \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b]133;C\x07");
+
+        assert_eq!("myprompt", fixture.row_to_string(Line(0)));
+        assert_eq!("> echo ok", fixture.row_to_string(Line(1)));
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_replace_unended_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        // First prompt starts on line 0, never ended with C or D (e.g. Ctrl-C)
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07^C\r\n");
+        // Duplicate A on the same line is ignored, A on a new line replaces prompt 1
+        fixture.process_bytes(b"\x1b]133;A\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_created_before_bracketed_paste() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n$ \x1b]133;B\x07\x1b[?2004h");
+        fixture.process_bytes(b"echo ok\x1b[?2004l\r\n");
+        fixture.process_bytes(b"\x1b]133;C\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(3))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_overwrites_bracketed_paste() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004hmyprompt\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\x1b[?2004l\r\n");
+        fixture.process_bytes(b"\x1b]133;C\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::StartOrReplace(
+                    PromptSource::Osc133,
+                    Scrolline(1)
+                )),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(3))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_click_events() {
+        let mut fixture = Fixture::setup(20, 10);
+        assert_eq!(None, fixture.vterm.current_prompt());
+
+        // Start prompt with click_events=1
+        fixture.process_bytes(b"\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07");
+
+        // click_events preserved after user_input_start
+        let prompt = fixture
+            .vterm
+            .current_prompt()
+            .expect("should have current prompt");
+        assert_eq!(prompt.source, PromptSource::Osc133);
+        assert_eq!(prompt.start, Scrolline(0));
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
+        assert_eq!(
+            prompt.options.user_input_start,
+            Some((Scrolline(0), Column(2)))
+        );
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Click),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07echo ok\r\n\x1b]133;D\x07");
+        let ended = fixture
+            .vterm
+            .current_prompt()
+            .expect("ended prompt should be kept");
+        assert!(ended.is_ended());
+        assert!(!ended.is_active());
+        assert_eq!(ended.end, Some(Scrolline(1)));
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo ok".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(1))),
+                VTermChange::Modified(Scrolline(0)),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // new prompt
+        fixture.process_bytes(b"\x1b]133;A;click_events=1\x07$ ");
+        assert_eq!(
+            Some(MovementType::Click),
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+
+        // Replacing unended prompt on a new line with one without click_events
+        fixture.process_bytes(b"\r\n\x1b]133;A\x07$ ");
+        assert_eq!(
+            None,
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+
+        // Starting a prompt with click_events=0 on a new line
+        fixture.process_bytes(b"\r\n\x1b]133;A;click_events=0\x07$ ");
+        assert_eq!(
+            None,
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+    }
+
+    #[test]
+    fn detect_osc133_special_key() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A;special_key=1\x07$ \x1b]133;B\x07");
+
+        let prompt = fixture
+            .vterm
+            .current_prompt()
+            .expect("should have current prompt");
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Multiline));
+        assert_eq!(prompt.options.left_key.as_deref(), Some("\x1b[1;1u"));
+        assert_eq!(prompt.options.right_key.as_deref(), Some("\x1b[1u"));
+        assert_eq!(
+            prompt.options.user_input_start,
+            Some((Scrolline(0), Column(2)))
+        );
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    left_key: Some("\x1b[1;1u".to_string()),
+                    right_key: Some("\x1b[1u".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_line() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"\x1b]133;A;cl=line\x07$ ");
+        assert_eq!(
+            Some(MovementType::Line),
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Line),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_multiline() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=m\x07$ ");
+        assert_eq!(
+            Some(MovementType::Multiline),
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Multiline),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_vertical() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=v\x07$ ");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cl_w() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=w\x07$ ");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    movement_type: Some(MovementType::Vertical),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_ignore_unsupported_cl() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\r\n\x1b]133;A;cl=unknown\x07$ ");
+        assert_eq!(
+            None,
+            fixture
+                .vterm
+                .current_prompt()
+                .unwrap()
+                .options
+                .movement_type
+        );
+    }
+
+    #[test]
+    fn detect_osc133_movement_type_prefer_click() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        // click_events=1 takes precedence over special_key=1 and cl=v
+        fixture.process_bytes(b"\x1b]133;A;click_events=1;special_key=1;cl=v\x07$ ");
+        let prompt = fixture.vterm.current_prompt().unwrap();
+        assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
+        assert_eq!(prompt.options.left_key, None);
+        assert_eq!(prompt.options.right_key, None);
+    }
+
+    #[test]
+    fn detect_osc133_ignores_alt_screen() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?1049h");
+        assert!(fixture.vterm.mode().contains(TermMode::ALT_SCREEN));
+        fixture.vterm.collect_changes().unwrap();
+
+        fixture.process_bytes(
+            b"\x1b]133;A;click_events=1\x07$ \x1b]133;B\x07echo ok\r\n\x1b]133;C\x07",
+        );
+        assert!(!fixture.vterm.mode().contains(TermMode::MOUSE_REPORT_CLICK));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo ok".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(2))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_percent_encoded_utf8() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo\r\n");
+        fixture.process_bytes(
+            b"\x1b]133;C;cmdline_url=echo%20%22hello%20%E4%B8%96%E7%95%8C%22%0A%25\x07",
+        );
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo \"hello 世界\"\n%".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_invalid_utf8_and_no_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        // No active prompt: cmdline_url is ignored.
+        fixture.process_bytes(b"\x1b]133;C;cmdline_url=echo%20ok\x07");
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // Invalid UTF-8 in cmdline_url: cmdline update is skipped, prompt still ends.
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline_url=%FF\x07");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
+        fixture.process_bytes(b"ok\r\n");
+        fixture.process_bytes(b"\x1b]133;D\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo ok".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+                VTermChange::Prompt(PromptChange::CommandFinished(None, Scrolline(2))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_decode() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(
+            b"\x1b]133;C;cmdline=$'echo \"hello \\344\\270\\226\\347\\225\\214\"\\n%'\x07",
+        );
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("echo \"hello 世界\"\n%".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_empty() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=''\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some(String::new()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_url_preferred_over_cmdline() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=from\\ q;cmdline_url=from%20url\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    cmdline: Some("from url".to_string()),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_osc133_cmdline_bash_q_invalid_and_no_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        // No active prompt: cmdline is ignored.
+        fixture.process_bytes(b"\x1b]133;C;cmdline=echo\\ ok\x07");
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // Invalid UTF-8 in cmdline: cmdline update is skipped, prompt still ends.
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=$'\\377'\x07");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // Unterminated quote in cmdline: cmdline update is skipped, prompt still ends.
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
+        fixture.process_bytes(b"\x1b]133;C;cmdline=$'unterminated\x07");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(1), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::End(Scrolline(2))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn move_change_up() -> Result<()> {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"one\r\n");
+        fixture.process_bytes(b"two\r\n");
+        fixture.process_bytes(b"three\r\n");
+        fixture.process_bytes(b"four\r\n");
+        fixture.process_bytes(b"five\r\n");
+        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n> \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+
+        assert_eq!("myprompt", fixture.row_to_string(Line(5)));
+        assert_eq!("> echo ok", fixture.row_to_string(Line(6)));
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(5))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(6), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes()?
+        );
+
+        assert!(fixture.vterm.collect_changes()?.is_empty());
+
+        // Modifications detected on line 2 and 3
+        fixture.process_bytes(b"\x1b[4;5H-\x1b[3;6H-");
+
+        assert_eq!("one", fixture.row_to_string(Line(0)));
+        assert_eq!("two", fixture.row_to_string(Line(1)));
+        assert_eq!("three-", fixture.row_to_string(Line(2)));
+        assert_eq!("four-", fixture.row_to_string(Line(3)));
+        assert_eq!("five", fixture.row_to_string(Line(4)));
+
+        assert_eq!(
+            vec![VTermChange::Modified(Scrolline(2)),],
+            fixture.vterm.collect_changes()?,
+        );
+
+        assert!(fixture.vterm.collect_changes()?.is_empty());
+
+        // Modifications detected on line 1
+        fixture.process_bytes(b"\x1b[2;4H-");
+
+        assert_eq!("one", fixture.row_to_string(Line(0)));
+        assert_eq!("two-", fixture.row_to_string(Line(1)));
+
+        assert_eq!(
+            vec![VTermChange::Modified(Scrolline(1)),],
+            fixture.vterm.collect_changes()?,
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn move_change_up_scrollines() -> Result<()> {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"one------------------------------\r\n");
+        fixture.process_bytes(b"two------------------------------\r\n");
+        fixture.process_bytes(b"three----------------------------\r\n");
+        fixture.process_bytes(b"\x1b]133;A\x07myprompt\r\n> \x1b]133;B\x07");
+        fixture.process_bytes(b"echo ok\r\n");
+
+        assert_eq!("one-----------------", fixture.row_to_string(Line(0)));
+        assert_eq!("-------------", fixture.row_to_string(Line(1)));
+        assert_eq!("two-----------------", fixture.row_to_string(Line(2)));
+        assert_eq!("-------------", fixture.row_to_string(Line(3)));
+        assert_eq!("three---------------", fixture.row_to_string(Line(4)));
+        assert_eq!("-------------", fixture.row_to_string(Line(5)));
+        assert_eq!("myprompt", fixture.row_to_string(Line(6)));
+        assert_eq!("> echo ok", fixture.row_to_string(Line(7)));
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(3))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(4), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes()?
+        );
+
+        // Modifications detected on line 4/scrolline 2
+        fixture.process_bytes(b"\x1b[5;5H!");
+
+        assert_eq!(
+            vec![VTermChange::Modified(Scrolline(2)),],
+            fixture.vterm.collect_changes()?
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn regexp_prompt_start_and_end() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        assert_eq!(None, fixture.vterm.current_prompt());
+
+        assert!(fixture.vterm.start_regexp_prompt(Scrolline(5)));
+        let current = fixture
+            .vterm
+            .current_prompt()
+            .expect("should have current prompt");
+        assert_eq!(current.source, PromptSource::Regexp);
+        assert_eq!(current.start, Scrolline(5));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        // Ignore start_regexp_prompt if there already is one.
+        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(6)));
+        assert_eq!(fixture.vterm.current_prompt().unwrap().start, Scrolline(5));
+
+        fixture.vterm.end_regexp_prompt();
+        let ended = fixture
+            .vterm
+            .current_prompt()
+            .expect("ended regexp prompt should be kept");
+        assert!(ended.is_ended());
+        assert!(!ended.is_active());
+        assert_eq!(ended.start, Scrolline(5));
+        assert_eq!(ended.end, Some(Scrolline(6)));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        assert!(fixture.vterm.start_regexp_prompt(Scrolline(10)));
+        let current = fixture.vterm.current_prompt().unwrap();
+        assert!(current.is_active());
+        assert_eq!(current.start, Scrolline(10));
+    }
+
+    #[test]
+    fn reset_with_ended_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.process_bytes(b"one\r\n");
+        fixture.process_bytes(b"> ");
+
+        fixture
+            .vterm
+            .report_prompt(PromptSource::Osc133, Scrolline(1));
+        assert_eq!(
+            vec![VTermChange::Prompt(PromptChange::Start(
+                PromptSource::Osc133,
+                Scrolline(1)
+            ))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+        fixture.process_bytes(b"echo ok\r\n");
+
+        fixture.vterm.osc133_command_end();
+        assert_eq!(
+            vec![VTermChange::Prompt(PromptChange::End(Scrolline(2)))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.vterm.reset_prompt(Scrolline(10));
+        let prompt = fixture
+            .vterm
+            .current_prompt()
+            .expect("ended prompt should be kept after reset");
+        assert!(prompt.is_ended());
+        assert_eq!(prompt.end, Some(Scrolline(2)));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn reset_with_no_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture.vterm.reset_prompt(Scrolline(3));
+        assert_eq!(None, fixture.vterm.current_prompt());
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn reset_with_active_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+
+        fixture
+            .vterm
+            .report_prompt(PromptSource::Osc133, Scrolline(0));
+        assert_eq!(
+            vec![VTermChange::Prompt(PromptChange::Start(
+                PromptSource::Osc133,
+                Scrolline(0)
+            ))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+        fixture.vterm.reset_prompt(Scrolline(4));
+        let prompt = fixture
+            .vterm
+            .current_prompt()
+            .expect("ended prompt should be kept after reset");
+        // prompt should be ended be reset
+        assert!(prompt.is_ended());
+        assert_eq!(prompt.end, Some(Scrolline(4)));
+        assert_eq!(
+            vec![VTermChange::Prompt(PromptChange::End(Scrolline(4)))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn start_regexp_prompt_fails_when_prompt_active() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
+
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
+    }
+
+    #[test]
+    fn detect_osc133_overwrites_regexp_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::StartOrReplace(
+                    PromptSource::Osc133,
+                    Scrolline(0)
+                )),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some((Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.vterm.end_regexp_prompt(); // does nothing
+
+        fixture.process_bytes(b"echo ok\r\n\x1b]133;C\x07");
+        assert_eq!(
+            vec![VTermChange::Prompt(PromptChange::End(Scrolline(1)))],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn detect_bracketed_paste_overwrites_regexp_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(
+            Vec::<VTermChange>::new(),
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.process_bytes(b"\x1b[?2004h$ ");
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(true),
+                VTermChange::Prompt(PromptChange::StartOrReplace(
+                    PromptSource::BracketedPaste,
+                    Scrolline(0)
+                )),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+
+        fixture.vterm.end_regexp_prompt(); // does nothing
+
+        fixture.process_bytes(b"echo ok\r\n\x1b[?2004l");
+        assert_eq!(
+            vec![
+                VTermChange::BracketedPaste(false),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
     }
 }

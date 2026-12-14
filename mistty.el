@@ -877,16 +877,18 @@ Point is preserved around each hook function."
       (push `(pos ,pos) bindings))
     (when args
       (push `(args (list ,@args)) bindings))
-    (let ((body `(run-hook-wrapped
-                  ',hook
-                  (lambda (func)
-                    (prog1 nil
-                      (save-excursion
-                        ,@(when pos `((when pos (goto-char pos))))
-                        (mistty-with-errors-logged ,(symbol-name hook)
-                          ,(if args
-                               `(apply func args)
-                             `(funcall func)))))))))
+    (let ((body `(let ((inhibit-modification-hooks nil)
+                       (inhibit-read-only nil))
+                   (run-hook-wrapped
+                    ',hook
+                    (lambda (func)
+                      (prog1 nil
+                        (save-excursion
+                          ,@(when pos `((when pos (goto-char pos))))
+                          (mistty-with-errors-logged ,(symbol-name hook)
+                            ,(if args
+                                 `(apply func args)
+                               `(funcall func))))))))))
       (if bindings
           `(let ,(nreverse bindings)
              ,body)
@@ -1682,8 +1684,6 @@ Also updates prompt and point."
           (mistty--maybe-scroll-window-down)))
 
       ;; run hooks
-      (cl-assert (not inhibit-modification-hooks))
-      (cl-assert (not inhibit-read-only))
       (mistty--report-self-inserted-text)
       (mistty--handle-sync-events events))))
 

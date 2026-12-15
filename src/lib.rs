@@ -5,6 +5,7 @@ mod input;
 mod kbd;
 mod mouse;
 mod render;
+pub(crate) mod span;
 #[cfg(test)]
 pub mod testing;
 mod types;
@@ -246,9 +247,11 @@ fn detect_dead_spaces_after_insert(
     scrolline: usize,
     pos_in_line: usize,
 ) -> Result<()> {
-    term.vterm
-        .screen_mut()
-        .detect_dead_spaces_after_insert(&content, Scrolline(scrolline), pos_in_line);
+    term.vterm.screen_mut().detect_dead_spaces_after_insert(
+        &content,
+        Scrolline(scrolline),
+        pos_in_line,
+    );
 
     Ok(())
 }

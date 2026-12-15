@@ -383,23 +383,26 @@ impl Screen {
             "Invalid scrolline {start}, before base."
         );
 
-        let mut cur_line = self.base_scrolline();
-        let mut cur_col = 0;
-        self.main_grid()
-            .iter()
-            .map(move |(l, r)| {
-                let p = ScrollPoint::new(cur_line, Column(cur_col));
-                if r.is_wrapped() {
-                    cur_col += r.len();
-                } else {
-                    cur_line += 1;
-                    cur_col = 0;
-                }
-
-                (p, l, r)
-            })
+        self.scrolline_iter()
             .skip_while(move |(p, _, _)| p.line < start)
             .take_while(move |(p, _, _)| p.line < end)
+    }
+
+    /// Iterate over all rows of scrollback and the screen by scrolline.
+    pub(crate) fn scrolline_iter(&self) -> impl Iterator<Item = (ScrollPoint, Line, &Row<Cell>)> {
+        let mut cur_line = self.base_scrolline();
+        let mut cur_col = 0;
+        self.main_grid().iter().map(move |(l, r)| {
+            let p = ScrollPoint::new(cur_line, Column(cur_col));
+            if r.is_wrapped() {
+                cur_col += r.len();
+            } else {
+                cur_line += 1;
+                cur_col = 0;
+            }
+
+            (p, l, r)
+        })
     }
 
     /// Return events accumulated while processing data.

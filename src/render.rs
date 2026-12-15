@@ -12,7 +12,8 @@ use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use emacs::{Env, IntoLisp, Result, Transfer, Value};
 use std::cmp::max;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::iter;
 
 emacs::use_functions! {
     add_face_text_property
@@ -163,47 +164,45 @@ pub(crate) fn render<'a>(
     cursor_marker: Value,
     skip_above: Scrolline,
 ) -> Result<Value<'a>> {
+    let damage = screen.damaged_lines();
+
+    let mut iter = screen
+        .scrolline_iter()
+        .skip_while(|(p, _, _)| p.line < skip_above)
+        .peekable();
     let screen_top = screen.scrolline_at_screen_top();
     if skip_above < screen_top {
         write_scrollback(
             env,
             screen,
-            screen.scrolline_range(max(screen.base_scrolline(), skip_above), screen_top),
+            iter::from_fn(|| iter.next_if(|(p, _, _)| p.line < screen_top)),
         )?;
     }
 
-    let mut render = if screen.mode().contains(TermMode::ALT_SCREEN) {
-        let mut render = Render::init(env, screen, render_index)?;
-        render.render_screen()?;
+    let mut render = Render::init(env, screen, render_index)?;
+    let start = render.start;
+    let top = if screen.mode().contains(TermMode::ALT_SCREEN) {
+        drop(iter); // ignore skip_above to render fullscreen terminal
 
-        render
+        render.render_screen(damage)?;
+
+        screen_top
     } else {
-        let first_line = if skip_above <= screen_top {
-            // first line may be in history if the screen starts with
-            // a continuation line.
-            screen
-                .terminal_line_for_scrolline(screen_top)
-                .unwrap_or(Line(0))
-        } else {
-            screen
-                .terminal_line_for_scrolline(skip_above)
-                .unwrap_or(screen.main_grid().bottommost_line() + 1)
-        };
+        render.render(iter.map(|(_, l, r)| (l, r)), damage)?;
 
-        let mut render = Render::init(env, screen, render_index)?;
-        render.render(first_line)?;
-
-        render
+        max(screen_top, skip_above)
     };
     render.move_cursor_marker(cursor_marker)?;
 
-    env.cons(render.start, max(screen_top, skip_above))
+    screen.reset_damage();
+
+    env.cons(start, top)
 }
 
 /// Currently active render operation.
 struct Render<'a> {
     env: &'a Env,
-    screen: &'a mut Screen,
+    screen: &'a Screen,
     render_index: &'a mut RenderIndex,
 
     /// Position of the point at the time the render operation
@@ -216,11 +215,7 @@ struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
-    fn init(
-        env: &'a Env,
-        screen: &'a mut Screen,
-        render_index: &'a mut RenderIndex,
-    ) -> Result<Self> {
+    fn init(env: &'a Env, screen: &'a Screen, render_index: &'a mut RenderIndex) -> Result<Self> {
         let start = BufferPos::point(env)?;
         Ok(Self {
             env,
@@ -232,17 +227,22 @@ impl<'a> Render<'a> {
     }
 
     /// Render the screen, skipping blank lines at the end (prompt mode).
-    fn render(&mut self, first: Line) -> Result<()> {
+    fn render(
+        &mut self,
+        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+        damage: Option<Vec<Line>>,
+    ) -> Result<()> {
         let last_written = last_written_line(self.screen.grid()).unwrap_or(Line(0));
-        self.render_internal(first, last_written)?;
 
-        Ok(())
+        self.render_internal(iter, last_written, damage)
     }
 
     /// Render the whole screen (fullscreen mode).
-    fn render_screen(&mut self) -> Result<()> {
-        self.render_internal(Line(0), self.screen.grid().bottommost_line())?;
-        Ok(())
+    fn render_screen(&mut self, damage: Option<Vec<Line>>) -> Result<()> {
+        let grid = self.screen.grid();
+        let last_line = grid.bottommost_line();
+
+        self.render_internal(grid.ranged_iter(Line(0), last_line + 1), last_line, damage)
     }
 
     /// Move the given marker to the cursor position.
@@ -262,25 +262,29 @@ impl<'a> Render<'a> {
 
     fn render_internal(
         &mut self,
-        first_line_to_render: Line,
+        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
         last_line_to_render: Line,
+        damage: Option<Vec<Line>>,
     ) -> Result<()> {
         let env = self.env;
+        let mut iter = iter.peekable();
+        let first_line_to_render = iter
+            .peek()
+            .map(|(l, _)| *l)
+            .unwrap_or(self.screen.grid().bottommost_line() + 1);
         // Since we always want to render the line the cursor is
         // on we might need to render lines past
         // last_line_to_render.
         let cursor_line = self.screen.grid().cursor.point.line;
         let actual_last_line = max(last_line_to_render, cursor_line);
 
-        let damage = self.screen.damaged_lines();
         if let Some(damage) = damage
             && self.check_tag(
                 env,
                 RenderTag::new(*self.render_index, first_line_to_render),
             )?
         {
-            let mut line_at_point = first_line_to_render;
-            for line in damage
+            let damage = damage
                 .into_iter()
                 .filter(|l| *l >= first_line_to_render && *l <= last_line_to_render)
                 .chain(
@@ -289,12 +293,15 @@ impl<'a> Render<'a> {
                     (max(first_line_to_render.0, last_line_to_render.0 + 1)..=cursor_line.0)
                         .map(Line),
                 )
-            {
+                .collect::<BTreeSet<Line>>();
+
+            let mut line_at_point = first_line_to_render;
+            for (line, row) in iter.filter(|(l, _)| damage.contains(l)) {
                 let line_pos = BufferPos::bol(env, line - line_at_point)?;
                 env.call(goto_char, (line_pos,))?;
                 let next_line_pos = BufferPos::bol(env, Line(1))?;
                 env.call(delete_region, (line_pos, next_line_pos))?;
-                self.render_lines(line, line + 1)?;
+                self.render_lines(iter::once((line, row)))?;
                 line_at_point = line + 1;
             }
 
@@ -315,14 +322,12 @@ impl<'a> Render<'a> {
         } else {
             env.call(delete_region, (self.start, BufferPos::point_max(env)?))?;
             if first_line_to_render <= actual_last_line {
-                self.render_lines(first_line_to_render, actual_last_line + 1)?;
+                self.render_lines(iter.take_while(|(l, _)| *l <= actual_last_line))?;
             }
         }
         self.render_index.increment();
         let index = *self.render_index;
         self.write_tag(env, RenderTag::new(index, first_line_to_render))?;
-
-        self.screen.reset_damage();
 
         Ok(())
     }
@@ -352,21 +357,24 @@ impl<'a> Render<'a> {
 
     /// Render the display or a subset of the display.
     ///
-    /// Write lines [`beg`, `end`) including the newlines to the
-    /// current buffer at the current position.
+    /// Write lines returned by the iterator including the newlines to
+    /// the current buffer at the current position.
     ///
     /// If the lines contain `cursor_pos` the function sets the cursor position, as a buffer
     /// position, otherwise it leaves it alone.
-    pub(crate) fn render_lines(&mut self, beg: Line, end: Line) -> Result<()> {
+    pub(crate) fn render_lines(
+        &mut self,
+        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+    ) -> Result<()> {
         let env = self.env;
         let grid = self.screen.grid();
         let cursor_point = grid.cursor.point;
         let origin = BufferPos::point(env)?;
         let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_TERMINAL);
-        let mut as_string =
-            String::with_capacity((end.0 - beg.0) as usize * (grid.last_column().0 + 1));
+        let mut as_string = String::new();
+        // TODO: estimate string size to avoid reallocation? use something else than a string?
         let mut pos = origin;
-        for (line, row) in grid.ranged_iter(beg, end) {
+        for (line, row) in iter {
             let last_written = last_written_cell(row).map(|c| c + 1);
             let end_col = if line == cursor_point.line
                 && last_written.is_none_or(|v| v < cursor_point.column)

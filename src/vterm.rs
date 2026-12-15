@@ -238,6 +238,7 @@ fn build_config(options: &VTermOptions, scrollback_enabled: bool) -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ScrollPoint;
     use crate::vterm::prompt::{PromptChange, PromptOptions, PromptSource};
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
@@ -367,7 +368,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(5))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(6), Column(2))),
+                    user_input_start: Some(ScrollPoint::new(Scrolline(6), Column(2))),
                     ..PromptOptions::default()
                 })),
             ],
@@ -428,7 +429,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(3))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some((Scrolline(4), Column(2))),
+                    user_input_start: Some(ScrollPoint::new(Scrolline(4), Column(2))),
                     ..PromptOptions::default()
                 })),
             ],

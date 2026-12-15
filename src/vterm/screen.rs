@@ -1,5 +1,5 @@
 use crate::gridext::{CellExt, GridExt, RowExt};
-use crate::types::Scrolline;
+use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::damage::GridDamage;
 use crate::vterm::events::EventAccumulator;
 use alacritty_terminal::event::Event;
@@ -202,7 +202,7 @@ impl Screen {
     ///
     /// Note that this refers to a position on the main screen, even
     /// when the current buffer is the alt buffer.
-    pub(crate) fn scrolline_position_at_cursor(&self) -> (Scrolline, Column) {
+    pub(crate) fn cursor_scrollpoint(&self) -> ScrollPoint {
         let grid = self.main_grid();
         let cursor = grid.cursor.point;
         let scrolline =
@@ -216,7 +216,7 @@ impl Screen {
             .count();
         let column = cursor.column + wrapped_lines * grid.columns();
 
-        (scrolline, column)
+        ScrollPoint::new(scrolline, column)
     }
 
     /// Return the line that currently corresponds to the given
@@ -932,8 +932,8 @@ mod tests {
         let vterm = VTerm::new(10, 3, VTermOptions::default());
         assert_eq!(Scrolline(0), vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(0), Column(0)),
-            vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(0), Column(0)),
+            vterm.screen().cursor_scrollpoint()
         );
     }
 
@@ -944,16 +944,16 @@ mod tests {
         fixture.process_bytes(b"line 1\r\n12345");
         assert_eq!(Scrolline(1), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(1), Column(5)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(1), Column(5)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
 
         // Wrap onto the next line
         fixture.process_bytes(b"67890abc");
         assert_eq!(Scrolline(1), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(1), Column(13)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(1), Column(13)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
     }
 
@@ -965,8 +965,8 @@ mod tests {
         fixture.process_bytes(b"a\r\nb\r\n12345678901234567890abc");
         assert_eq!(Scrolline(2), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(2), Column(23)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(2), Column(23)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
     }
 
@@ -977,8 +977,8 @@ mod tests {
         fixture.process_bytes(b"line 1\r\n1234567890abc");
         assert_eq!(Scrolline(1), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(1), Column(13)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(1), Column(13)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
 
         // Switch to alt screen and move cursor there
@@ -988,8 +988,8 @@ mod tests {
         // Should still report the main screen cursor position and preserve ALT_SCREEN
         assert_eq!(Scrolline(1), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(1), Column(13)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(1), Column(13)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
         assert!(fixture.vterm.screen().mode().contains(TermMode::ALT_SCREEN));
 
@@ -998,8 +998,8 @@ mod tests {
         assert!(!fixture.vterm.screen().mode().contains(TermMode::ALT_SCREEN));
         assert_eq!(Scrolline(1), fixture.vterm.screen().scrolline_at_cursor());
         assert_eq!(
-            (Scrolline(1), Column(13)),
-            fixture.vterm.screen().scrolline_position_at_cursor()
+            ScrollPoint::new(Scrolline(1), Column(13)),
+            fixture.vterm.screen().cursor_scrollpoint()
         );
     }
 

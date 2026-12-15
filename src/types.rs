@@ -1,4 +1,4 @@
-use alacritty_terminal::index::Line;
+use alacritty_terminal::index::{Column, Line};
 use emacs::{Env, IntoLisp, Result};
 use std::{
     cmp::Ordering,
@@ -223,5 +223,40 @@ impl<'e> IntoLisp<'e> for &Scrolline {
 impl<'e> IntoLisp<'e> for Scrolline {
     fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
         self.0.into_lisp(env)
+    }
+}
+
+/// A point specified by scrolline and column.
+///
+/// The column number may be larger than the terminal width.
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
+pub(crate) struct ScrollPoint {
+    pub(crate) line: Scrolline,
+    pub(crate) col: Column,
+}
+
+impl ScrollPoint {
+    /// Build a point.
+    pub(crate) fn new(line: Scrolline, col: Column) -> Self {
+        ScrollPoint { line, col }
+    }
+
+    /// Turn this point into a tuple.
+    pub(crate) fn explode(self) -> (Scrolline, Column) {
+        let Self { line, col } = self;
+
+        (line, col)
+    }
+}
+
+impl<'e> IntoLisp<'e> for &ScrollPoint {
+    fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
+        env.cons(self.line.into_lisp(env)?, self.col.into_lisp(env)?)
+    }
+}
+
+impl<'e> IntoLisp<'e> for ScrollPoint {
+    fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
+        IntoLisp::into_lisp(&self, env)
     }
 }

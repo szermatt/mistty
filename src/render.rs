@@ -1,7 +1,7 @@
 use crate::color;
 use crate::gridext::{CellExt, RowExt};
 use crate::span::{Span, SpanTranslator};
-use crate::types::Scrolline;
+use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::Screen;
 use crate::{gridext::GridExt, types::BufferPos};
 use alacritty_terminal::Grid;
@@ -123,7 +123,7 @@ impl ToggleProperty {
 fn write_scrollback<'a>(
     env: &Env,
     screen: &'a Screen,
-    iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+    iter: impl Iterator<Item = (ScrollPoint, Line, &'a Row<Cell>)>,
 ) -> Result<usize> {
     let origin = BufferPos::point(env)?;
     let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
@@ -132,7 +132,7 @@ fn write_scrollback<'a>(
     );
     let mut pos = origin;
     let mut scrollines = 0;
-    for (line, row) in iter {
+    for (_, line, row) in iter {
         if let Some(right_col) = last_written_cell(row) {
             for (col, cell) in row.iter_to(right_col + 1) {
                 tracker.report_cell(cell, Point::new(line, col), pos);

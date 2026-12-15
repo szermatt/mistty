@@ -125,7 +125,7 @@ fn hash_lines(screen: &Screen, start: Scrolline, end: Scrolline) -> Vec<u32> {
     let mut hashes = vec![];
     let mut hasher = Fnv1aHasher::new();
     let mut buf = String::new();
-    for (_, row) in screen.scrolline_range(start, end) {
+    for (_, _, row) in screen.scrolline_range(start, end) {
         for (_, cell) in row.iter() {
             cell.append_content(&mut buf);
             hasher.add(&buf);

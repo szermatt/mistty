@@ -376,27 +376,30 @@ impl Screen {
         &self,
         start: Scrolline,
         end: Scrolline,
-    ) -> impl Iterator<Item = (Line, &Row<Cell>)> {
+    ) -> impl Iterator<Item = (ScrollPoint, Line, &Row<Cell>)> {
         assert!(start <= end, "Invalid scrolline range {start} > {end}");
         assert!(
             start >= self.base_scrolline,
             "Invalid scrolline {start}, before base."
         );
 
-        let mut cur = self.base_scrolline();
+        let mut cur_line = self.base_scrolline();
+        let mut cur_col = 0;
         self.main_grid()
             .iter()
             .map(move |(l, r)| {
-                let sl = cur;
-                if !r.is_wrapped() {
-                    cur += 1;
+                let p = ScrollPoint::new(cur_line, Column(cur_col));
+                if r.is_wrapped() {
+                    cur_col += r.len();
+                } else {
+                    cur_line += 1;
+                    cur_col = 0;
                 }
 
-                (sl, l, r)
+                (p, l, r)
             })
-            .skip_while(move |(sl, _, _)| *sl < start)
-            .take_while(move |(sl, _, _)| *sl < end)
-            .map(|(_, l, r)| (l, r))
+            .skip_while(move |(p, _, _)| p.line < start)
+            .take_while(move |(p, _, _)| p.line < end)
     }
 
     /// Return events accumulated while processing data.
@@ -1216,14 +1219,30 @@ mod tests {
         let screen = fixture.vterm.screen();
         assert_eq!(
             vec![
-                (Line(-2), "line 4".to_string()),
-                (Line(-1), "line 5".to_string()),
-                (Line(0), "line 6".to_string()),
-                (Line(1), "line 7".to_string()),
+                (
+                    ScrollPoint::bol(Scrolline(3)),
+                    Line(-2),
+                    "line 4".to_string()
+                ),
+                (
+                    ScrollPoint::bol(Scrolline(4)),
+                    Line(-1),
+                    "line 5".to_string()
+                ),
+                (
+                    ScrollPoint::bol(Scrolline(5)),
+                    Line(0),
+                    "line 6".to_string()
+                ),
+                (
+                    ScrollPoint::bol(Scrolline(6)),
+                    Line(1),
+                    "line 7".to_string()
+                ),
             ],
             screen
                 .scrolline_range(Scrolline(3), Scrolline(7))
-                .map(|(l, r)| (l, row_to_string(r)))
+                .map(|(p, l, r)| (p, l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
     }
@@ -1239,30 +1258,54 @@ mod tests {
         let screen = fixture.vterm.screen();
         assert_eq!(
             vec![
-                (Line(0), "A long lin".to_string()),
-                (Line(1), "e....".to_string()),
+                (
+                    ScrollPoint::bol(Scrolline(0)),
+                    Line(0),
+                    "A long lin".to_string()
+                ),
+                (
+                    ScrollPoint::new(Scrolline(0), Column(10)),
+                    Line(1),
+                    "e....".to_string()
+                ),
             ],
             screen
                 .scrolline_range(Scrolline(0), Scrolline(1))
-                .map(|(l, r)| (l, row_to_string(r)))
+                .map(|(p, l, r)| (p, l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            vec![(Line(2), "line 2".to_string())],
+            vec![(
+                ScrollPoint::bol(Scrolline(1)),
+                Line(2),
+                "line 2".to_string()
+            )],
             screen
                 .scrolline_range(Scrolline(1), Scrolline(2))
-                .map(|(l, r)| (l, row_to_string(r)))
+                .map(|(p, l, r)| (p, l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
         assert_eq!(
             vec![
-                (Line(0), "A long lin".to_string()),
-                (Line(1), "e....".to_string()),
-                (Line(2), "line 2".to_string()),
+                (
+                    ScrollPoint::bol(Scrolline(0)),
+                    Line(0),
+                    "A long lin".to_string()
+                ),
+                (
+                    ScrollPoint::new(Scrolline(0), Column(10)),
+                    Line(1),
+                    "e....".to_string()
+                ),
+                (
+                    ScrollPoint::bol(Scrolline(1)),
+                    Line(2),
+                    "line 2".to_string()
+                ),
             ],
             screen
                 .scrolline_range(Scrolline(0), Scrolline(2))
-                .map(|(l, r)| (l, row_to_string(r)))
+                .map(|(p, l, r)| (p, l, row_to_string(r)))
                 .collect::<Vec<_>>()
         );
     }
@@ -1293,13 +1336,21 @@ mod tests {
         let screen = fixture.vterm.screen();
         let rows = screen
             .scrolline_range(Scrolline(0), Scrolline(100))
-            .map(|(l, r)| (l, row_to_string(r)))
+            .map(|(p, l, r)| (p, l, row_to_string(r)))
             .collect::<Vec<_>>();
         assert_eq!(
             vec![
-                (Line(0), "line 1".to_string()),
-                (Line(1), "line 2".to_string()),
-                (Line(2), "".to_string()),
+                (
+                    ScrollPoint::bol(Scrolline(0)),
+                    Line(0),
+                    "line 1".to_string()
+                ),
+                (
+                    ScrollPoint::bol(Scrolline(1)),
+                    Line(1),
+                    "line 2".to_string()
+                ),
+                (ScrollPoint::bol(Scrolline(2)), Line(2), "".to_string()),
             ],
             rows
         );

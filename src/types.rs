@@ -241,6 +241,15 @@ impl ScrollPoint {
         ScrollPoint { line, col }
     }
 
+    /// ScrollPoint at the beginning of a line
+    #[cfg(test)]
+    pub(crate) fn bol(line: Scrolline) -> Self {
+        ScrollPoint {
+            line,
+            col: Column(0),
+        }
+    }
+
     /// Turn this point into a tuple.
     pub(crate) fn explode(self) -> (Scrolline, Column) {
         let Self { line, col } = self;

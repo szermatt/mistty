@@ -1,16 +1,18 @@
 use crate::color;
 use crate::gridext::{CellExt, RowExt};
+use crate::span::{Span, SpanTranslator};
 use crate::types::Scrolline;
 use crate::vterm::Screen;
 use crate::{gridext::GridExt, types::BufferPos};
 use alacritty_terminal::Grid;
 use alacritty_terminal::grid::{Dimensions, Row};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use emacs::{Env, IntoLisp, Result, Transfer, Value};
-use std::{cmp::max, collections::HashMap};
+use std::cmp::max;
+use std::collections::HashMap;
 
 emacs::use_functions! {
     add_face_text_property
@@ -121,24 +123,22 @@ impl ToggleProperty {
 fn write_scrollback<'a>(
     env: &Env,
     screen: &'a Screen,
-    iter: impl Iterator<Item = &'a Row<Cell>>,
+    iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
 ) -> Result<usize> {
+    let origin = BufferPos::point(env)?;
+    let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
     let mut as_string = String::with_capacity(
         screen.main_grid().history_size() * (screen.main_grid().last_column().0 * 2 + 1),
     );
-    let origin = BufferPos::point(env)?;
-    let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
     let mut pos = origin;
     let mut scrollines = 0;
-    for row in iter {
+    for (line, row) in iter {
         if let Some(right_col) = last_written_cell(row) {
-            for (_, cell) in row.iter_to(right_col + 1) {
-                let cell_pos = pos;
+            for (col, cell) in row.iter_to(right_col + 1) {
+                tracker.report_cell(cell, Point::new(line, col), pos);
                 pos += cell.append_content(&mut as_string);
-                if !cell.is_spacer() {
-                    tracker.track_change(cell_pos, cell);
-                }
             }
+            tracker.report_line_end(None, Point::new(line, Column(row.len())), pos);
         }
         if !row.is_wrapped() {
             as_string.push('\n');
@@ -150,7 +150,7 @@ fn write_scrollback<'a>(
         return Ok(0);
     }
     env.call(insert, (as_string,))?;
-    tracker.apply(env, pos)?;
+    set_text_properties(env, tracker.build(), pos)?;
 
     Ok(scrollines)
 }
@@ -168,9 +168,7 @@ pub(crate) fn render<'a>(
         write_scrollback(
             env,
             screen,
-            screen
-                .scrolline_range(max(screen.base_scrolline(), skip_above), screen_top)
-                .map(|(_, row)| row),
+            screen.scrolline_range(max(screen.base_scrolline(), skip_above), screen_top),
         )?;
     }
 
@@ -218,7 +216,11 @@ struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
-    fn init(env: &'a Env, screen: &'a mut Screen, render_index: &'a mut RenderIndex) -> Result<Self> {
+    fn init(
+        env: &'a Env,
+        screen: &'a mut Screen,
+        render_index: &'a mut RenderIndex,
+    ) -> Result<Self> {
         let start = BufferPos::point(env)?;
         Ok(Self {
             env,
@@ -375,12 +377,19 @@ impl<'a> Render<'a> {
             };
             let right_prompt_start = detect_right_prompt(row, last_written);
             let indent_end = detect_indent(row, end_col, right_prompt_start);
-            if indent_end.is_some() {
-                tracker.set_toggle(pos, ToggleProperty::Indent, true);
+            if let Some(col) = right_prompt_start {
+                tracker.add_col_span(line, col, end_col, ToggleProperty::RightPrompt);
             }
+            if let Some(col) = indent_end {
+                tracker.add_col_span(line, Column(0), col, ToggleProperty::Indent);
+            }
+
             let mut wide_chars = 0;
             for (col, cell) in row.iter_to(end_col) {
                 let cell_pos = pos;
+                let point = Point::new(line, col);
+                tracker.report_cell(cell, point, cell_pos);
+
                 if cell.is_spacer() {
                     wide_chars += 1;
                 } else {
@@ -393,34 +402,27 @@ impl<'a> Render<'a> {
                         // it doesn't harm.
                         wide_chars += 1;
                     }
-                    tracker.track_change(cell_pos, cell);
                 }
                 if wide_chars > 0 && cell.c.is_whitespace() {
                     tracker.add_align_to(cell_pos, pos, col + 1);
                     wide_chars -= 0;
                 }
-                if Some(col) == indent_end {
-                    tracker.set_toggle(cell_pos, ToggleProperty::Indent, false);
-                }
-                if Some(col) == right_prompt_start {
-                    tracker.set_toggle(cell_pos, ToggleProperty::RightPrompt, true);
-                }
 
                 // Have we found the cursor? If yes, we now know its
                 // (upcoming) buffer position.
-                if cursor_point.line == line && cursor_point.column == col {
+                if cursor_point == point {
                     self.cursor_pos = Some(cell_pos);
                 }
             }
-            if end_col < row.len() {
-                tracker.track_change(pos, &row[end_col]);
-            }
-            if indent_end == Some(end_col) {
-                tracker.set_toggle(pos, ToggleProperty::Indent, false);
-            }
-            if right_prompt_start.is_some() {
-                tracker.set_toggle(pos, ToggleProperty::RightPrompt, false);
-            }
+            tracker.report_line_end(
+                if end_col < row.len() {
+                    Some(&row[end_col])
+                } else {
+                    None
+                },
+                Point::new(line, end_col),
+                pos,
+            );
             // end of line
             if cursor_point.line == line && cursor_point.column == end_col {
                 self.cursor_pos = Some(pos);
@@ -433,7 +435,7 @@ impl<'a> Render<'a> {
         }
 
         env.call(insert, (as_string,))?;
-        tracker.apply(env, pos)?;
+        set_text_properties(env, tracker.build(), pos)?;
 
         Ok(())
     }
@@ -523,7 +525,13 @@ struct PropertyTracker {
     toggle_map: HashMap<ToggleProperty, BufferPos>,
     hyperlink: Option<(Hyperlink, BufferPos)>,
 
-    buf: Vec<(RenderProperty, BufferPos, BufferPos)>,
+    /// Mapping from Point span to RenderProperty.
+    ///
+    /// The points are translated to BufferPos just before applying.
+    by_point: SpanTranslator<Point, BufferPos, RenderProperty>,
+
+    /// Mapping from BufferPos span to RenderProperty
+    by_pos: Vec<(Span<BufferPos>, RenderProperty)>,
 }
 
 impl PropertyTracker {
@@ -534,15 +542,25 @@ impl PropertyTracker {
             hyperlink: None,
             toggle_map: HashMap::new(),
             toggles,
-            buf: vec![],
+            by_point: SpanTranslator::new(),
+            by_pos: vec![],
         }
     }
 
-    /// Track a flag change at the given buffer position.
+    /// Add a toggle property spanning the given column range on a single line.
+    fn add_col_span(&mut self, line: Line, start: Column, end: Column, property: ToggleProperty) {
+        self.by_point.add(
+            Span::new(Point::new(line, start), Point::new(line, end)),
+            RenderProperty::Toggle(property),
+        );
+    }
+
+    /// Track flag changes and map columns to buffer positions.
     ///
     /// All cells must be passed to track_change in order for the
-    /// algorithm to make sense.
-    fn track_change(&mut self, pos: BufferPos, cell: &Cell) {
+    /// algorithm to make sense. Do not forget to report line ends as
+    /// well.
+    fn report_cell(&mut self, cell: &Cell, point: Point, pos: BufferPos) {
         self.set_fg(pos, cell.fg);
         self.set_bg(pos, cell.bg);
         self.set_link(pos, cell.hyperlink());
@@ -553,14 +571,25 @@ impl PropertyTracker {
                 self.set_toggle(pos, *toggle, val);
             }
         }
+        self.by_point.provide_mapping(&point, &pos);
+    }
+
+    /// Track line end, and optionally a cell to detect flags and
+    /// color changes at line end.
+    fn report_line_end(&mut self, cell: Option<&Cell>, point: Point, pos: BufferPos) {
+        if let Some(cell) = cell {
+            self.report_cell(cell, point, pos);
+        } else {
+            self.by_point.provide_mapping(&point, &pos);
+        }
     }
 
     /// Maybe change background color.
     fn set_bg(&mut self, pos: BufferPos, bg: Color) {
         if bg != self.bg.0 {
             if self.bg.1 < pos {
-                self.buf
-                    .push((RenderProperty::Bg(self.bg.0), self.bg.1, pos));
+                self.by_pos
+                    .push((Span::new(self.bg.1, pos), RenderProperty::Bg(self.bg.0)));
             }
             self.bg = (bg, pos);
         }
@@ -570,8 +599,8 @@ impl PropertyTracker {
     fn set_fg(&mut self, pos: BufferPos, fg: Color) {
         if fg != self.fg.0 {
             if self.fg.1 < pos {
-                self.buf
-                    .push((RenderProperty::Fg(self.fg.0), self.fg.1, pos));
+                self.by_pos
+                    .push((Span::new(self.fg.1, pos), RenderProperty::Fg(self.fg.0)));
             }
             self.fg = (fg, pos);
         }
@@ -583,16 +612,20 @@ impl PropertyTracker {
                 if *existing_link == cell_link {
                     return;
                 }
-                self.buf
-                    .push((RenderProperty::Link(existing_link.clone()), *start_pos, pos));
+                self.by_pos.push((
+                    Span::new(*start_pos, pos),
+                    RenderProperty::Link(existing_link.clone()),
+                ));
                 self.hyperlink = Some((cell_link, pos));
             }
             (None, Some(cell_link)) => {
                 self.hyperlink = Some((cell_link, pos));
             }
             (Some((existing_link, start_pos)), None) => {
-                self.buf
-                    .push((RenderProperty::Link(existing_link.clone()), *start_pos, pos));
+                self.by_pos.push((
+                    Span::new(*start_pos, pos),
+                    RenderProperty::Link(existing_link.clone()),
+                ));
                 self.hyperlink = None;
             }
             (None, None) => {}
@@ -606,7 +639,8 @@ impl PropertyTracker {
             return;
         }
         if let Some(start) = start {
-            self.buf.push((RenderProperty::Toggle(toggle), *start, pos));
+            self.by_pos
+                .push((Span::new(*start, pos), RenderProperty::Toggle(toggle)));
             self.toggle_map.remove(&toggle);
         } else {
             self.toggle_map.insert(toggle, pos);
@@ -618,129 +652,167 @@ impl PropertyTracker {
     /// This is used as an attempt to recover alignment after a
     /// double-width character that may not be exactly double-width.
     fn add_align_to(&mut self, start: BufferPos, end: BufferPos, col: Column) {
-        self.buf.push((RenderProperty::AlignTo(col), start, end));
+        self.by_pos
+            .push((Span::new(start, end), RenderProperty::AlignTo(col)));
     }
 
     /// Mark a newline character as a wrap line.
     fn add_wrap_line(&mut self, start: BufferPos, end: BufferPos) {
-        self.buf.push((RenderProperty::Wrapline, start, end));
+        self.by_pos
+            .push((Span::new(start, end), RenderProperty::Wrapline));
     }
 
-    /// Set text properties on the current Emacs buffer.
-    ///
-    /// `end` is the buffer position pointing to the end of the last
-    /// cell.
-    fn apply(mut self, env: &Env, end: BufferPos) -> Result<()> {
-        // close all ranges
-        self.set_bg(end, Color::Named(NamedColor::Background));
-        self.set_fg(end, Color::Named(NamedColor::Foreground));
-        for toggle in self.toggles {
-            self.set_toggle(end, *toggle, false);
-        }
-        self.set_link(end, None);
-        assert!(self.toggle_map.is_empty());
-        assert_eq!(self.fg.0, Color::Named(NamedColor::Foreground));
-        assert_eq!(self.bg.0, Color::Named(NamedColor::Background));
+    /// Build final properties spans
+    fn build(self) -> Vec<(Span<BufferPos>, RenderProperty)> {
+        let Self {
+            by_point: point_buf,
+            by_pos: mut buf,
+            fg,
+            bg,
+            toggle_map,
+            hyperlink,
+            ..
+        } = self;
 
-        let Self { buf, .. } = self;
-        for (prop, start, end) in buf {
-            match prop {
-                RenderProperty::Fg(Color::Named(
-                    NamedColor::Foreground
-                    | NamedColor::BrightForeground
-                    | NamedColor::DimForeground,
-                )) => {
-                    // nothing to do
-                }
-                RenderProperty::Fg(color) => {
-                    let hex = color::to_emacs_color(env, color, true)?;
-                    env.call(
-                        add_face_text_property,
-                        (start, end, env.list((foreground_sym, hex))?),
-                    )?;
-                }
-                RenderProperty::Bg(Color::Named(NamedColor::Background)) => {
-                    // nothing to do
-                }
-                RenderProperty::Bg(color) => {
-                    let hex = color::to_emacs_color(env, color, false)?;
-                    env.call(
-                        add_face_text_property,
-                        (
-                            start,
-                            end,
-                            env.list((background_sym, hex, extend_sym, true))?,
-                        ),
-                    )?;
-                }
-                RenderProperty::Link(hyperlink) => {
-                    env.call(
-                        make_text_button,
-                        (
-                            start,
-                            end,
-                            type_sym,
-                            ansi_osc_hyperlink,
-                            browse_url_data,
-                            hyperlink.uri(),
-                        ),
-                    )?;
-                }
-                RenderProperty::AlignTo(col) => {
-                    env.call(
-                        put_text_property,
-                        (
-                            start,
-                            end,
-                            display_sym,
-                            env.list((space_sym, align_to_sym, col.0))?,
-                        ),
-                    )?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Italic) => {
-                    env.call(add_face_text_property, (start, end, ansi_color_italic))?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Bold) => {
-                    env.call(add_face_text_property, (start, end, ansi_color_bold))?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Underline) => {
-                    env.call(add_face_text_property, (start, end, ansi_color_underline))?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Inverse) => {
-                    env.call(
-                        add_face_text_property,
-                        (
-                            start,
-                            end,
-                            env.list((ansi_color_inverse, env.list((extend_sym, true))?))?,
-                        ),
-                    )?;
-                }
-                RenderProperty::Wrapline => {
-                    env.call(put_text_property, (start, end, term_line_wrap, true))?;
-                    env.call(
-                        put_text_property,
-                        (
-                            start,
-                            end,
-                            yank_handler,
-                            env.list((false, "", false, false))?,
-                        ),
-                    )?;
-                }
-                RenderProperty::Toggle(ToggleProperty::Indent) => {
-                    env.call(put_text_property, (start, end, mistty_skip, indent_sym))?;
-                }
-                RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
-                    env.call(
-                        put_text_property,
-                        (start, end, mistty_skip, right_prompt_sym),
-                    )?;
-                }
-            }
+        // add remaining open ranges
+        buf.push((Span::open(fg.1), RenderProperty::Fg(fg.0)));
+        buf.push((Span::open(bg.1), RenderProperty::Bg(bg.0)));
+        for (toggle, pos) in toggle_map.into_iter() {
+            buf.push((Span::open(pos), RenderProperty::Toggle(toggle)));
         }
-        Ok(())
+        if let Some((link, pos)) = hyperlink {
+            buf.push((Span::open(pos), RenderProperty::Link(link)));
+        }
+
+        let (mut translated, untranslatable) = point_buf.translate();
+
+        // If positions were skipped, some spans may not have been
+        // translated. Check the calls to report_cell and
+        // report_line_end.
+        assert!(
+            untranslatable.is_empty(),
+            "Untranslatable: {untranslatable:?}"
+        );
+        buf.append(&mut translated);
+
+        buf
     }
+}
+
+/// Apply the text properties defined in `span` on the current buffer.
+fn set_text_properties(
+    env: &Env,
+    spans: Vec<(Span<BufferPos>, RenderProperty)>,
+    end: BufferPos,
+) -> Result<()> {
+    for (span, prop) in spans {
+        set_text_property(env, *span.start(), *span.end().unwrap_or(&end), prop)?;
+    }
+
+    Ok(())
+}
+
+/// Set the corresponding text property for `prop` on the current buffer.
+fn set_text_property(
+    env: &Env,
+    start: BufferPos,
+    end: BufferPos,
+    prop: RenderProperty,
+) -> Result<()> {
+    match prop {
+        RenderProperty::Fg(Color::Named(
+            NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::DimForeground,
+        )) => {
+            // nothing to do
+        }
+        RenderProperty::Fg(color) => {
+            let hex = color::to_emacs_color(env, color, true)?;
+            env.call(
+                add_face_text_property,
+                (start, end, env.list((foreground_sym, hex))?),
+            )?;
+        }
+        RenderProperty::Bg(Color::Named(NamedColor::Background)) => {
+            // nothing to do
+        }
+        RenderProperty::Bg(color) => {
+            let hex = color::to_emacs_color(env, color, false)?;
+            env.call(
+                add_face_text_property,
+                (
+                    start,
+                    end,
+                    env.list((background_sym, hex, extend_sym, true))?,
+                ),
+            )?;
+        }
+        RenderProperty::Link(hyperlink) => {
+            env.call(
+                make_text_button,
+                (
+                    start,
+                    end,
+                    type_sym,
+                    ansi_osc_hyperlink,
+                    browse_url_data,
+                    hyperlink.uri(),
+                ),
+            )?;
+        }
+        RenderProperty::AlignTo(col) => {
+            env.call(
+                put_text_property,
+                (
+                    start,
+                    end,
+                    display_sym,
+                    env.list((space_sym, align_to_sym, col.0))?,
+                ),
+            )?;
+        }
+        RenderProperty::Toggle(ToggleProperty::Italic) => {
+            env.call(add_face_text_property, (start, end, ansi_color_italic))?;
+        }
+        RenderProperty::Toggle(ToggleProperty::Bold) => {
+            env.call(add_face_text_property, (start, end, ansi_color_bold))?;
+        }
+        RenderProperty::Toggle(ToggleProperty::Underline) => {
+            env.call(add_face_text_property, (start, end, ansi_color_underline))?;
+        }
+        RenderProperty::Toggle(ToggleProperty::Inverse) => {
+            env.call(
+                add_face_text_property,
+                (
+                    start,
+                    end,
+                    env.list((ansi_color_inverse, env.list((extend_sym, true))?))?,
+                ),
+            )?;
+        }
+        RenderProperty::Wrapline => {
+            env.call(put_text_property, (start, end, term_line_wrap, true))?;
+            env.call(
+                put_text_property,
+                (
+                    start,
+                    end,
+                    yank_handler,
+                    env.list((false, "", false, false))?,
+                ),
+            )?;
+        }
+        RenderProperty::Toggle(ToggleProperty::Indent) => {
+            env.call(put_text_property, (start, end, mistty_skip, indent_sym))?;
+        }
+        RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
+            env.call(
+                put_text_property,
+                (start, end, mistty_skip, right_prompt_sym),
+            )?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Tag identifying a render operation, stored in an Emacs text

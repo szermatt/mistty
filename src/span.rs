@@ -1,5 +1,6 @@
 #![allow(dead_code)] // work in progress
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 /// Range spans.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,6 +132,72 @@ impl<T: Ord + std::fmt::Debug> std::fmt::Debug for EndBound<T> {
             EndBound::Open => f.write_str("..."),
             EndBound::Closed(end) => end.fmt(f),
         }
+    }
+}
+
+/// A datastructure that helps translate span of one type to another.
+///
+/// Spans must be added to the translator first, then the mapping for
+/// all points must be provided using `provided_mapping`. The
+/// `SpanTranslator` will remember the relevant mapping and
+/// `translate` will use them to translate the spans it can.
+pub(crate) struct SpanTranslator<F: Ord + Clone, T: Ord + Clone, V> {
+    entries: Vec<(Span<F>, V)>,
+    points: BTreeMap<F, Option<T>>,
+}
+
+impl<F: Ord + Clone, T: Ord + Clone, V> SpanTranslator<F, T, V> {
+    /// Create a new translator.
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            points: BTreeMap::new(),
+        }
+    }
+
+    /// Add a new span to value mapping to translate.
+    ///
+    /// A span must be added before providing mapping to its start and
+    /// end point, or it won't translated.
+    pub(crate) fn add(&mut self, span: Span<F>, value: V) {
+        self.points.insert(span.start().clone(), None);
+        if let Some(end) = span.end() {
+            self.points.insert(end.clone(), None);
+        }
+
+        self.entries.push((span, value));
+    }
+
+    /// Provide mapping from the source positions to destination positions.
+    pub(crate) fn provide_mapping(&mut self, from: &F, to: &T) {
+        if let Some(value) = self.points.get_mut(from) {
+            let _ = value.insert(to.clone());
+        }
+    }
+
+    /// Translate spans that can be translated.
+    ///
+    /// Returns the spans that could be translated as well as those
+    /// that couldn't.
+    pub(crate) fn translate(self) -> (Vec<(Span<T>, V)>, Vec<(Span<F>, V)>) {
+        let mut translated = vec![];
+        let mut untranslated = vec![];
+        for (span, value) in self.entries {
+            if let Some(Some(start)) = self.points.get(span.start()) {
+                if let Some(end) = span.end() {
+                    if let Some(Some(end)) = self.points.get(end) {
+                        translated.push((Span::new(start.clone(), end.clone()), value));
+                        continue;
+                    }
+                } else {
+                    translated.push((Span::open(start.clone()), value));
+                    continue;
+                }
+            }
+            untranslated.push((span, value));
+        }
+
+        (translated, untranslated)
     }
 }
 

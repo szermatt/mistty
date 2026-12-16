@@ -36,7 +36,7 @@ emacs::use_symbols! {
 }
 
 /// Cell or text properties.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum RenderProperty {
     /// Foreground color, [Cell::fg].
     Fg(Color),
@@ -142,10 +142,12 @@ impl PropertyTracker {
         end: Column,
         property: ToggleProperty,
     ) {
-        self.by_point.add(
-            Span::new(Point::new(line, start), Point::new(line, end)),
-            RenderProperty::Toggle(property),
-        );
+        if start < end {
+            self.by_point.add(
+                Span::new(Point::new(line, start), Point::new(line, end)),
+                RenderProperty::Toggle(property),
+            );
+        }
     }
 
     /// Track flag changes and map columns to buffer positions.
@@ -205,20 +207,14 @@ impl PropertyTracker {
                 if *existing_link == cell_link {
                     return;
                 }
-                self.by_pos.push((
-                    Span::new(*start_pos, pos),
-                    RenderProperty::Link(existing_link.clone()),
-                ));
+                self.add_pos_span(*start_pos, pos, RenderProperty::Link(existing_link.clone()));
                 self.hyperlink = Some((cell_link, pos));
             }
             (None, Some(cell_link)) => {
                 self.hyperlink = Some((cell_link, pos));
             }
             (Some((existing_link, start_pos)), None) => {
-                self.by_pos.push((
-                    Span::new(*start_pos, pos),
-                    RenderProperty::Link(existing_link.clone()),
-                ));
+                self.add_pos_span(*start_pos, pos, RenderProperty::Link(existing_link.clone()));
                 self.hyperlink = None;
             }
             (None, None) => {}
@@ -232,8 +228,7 @@ impl PropertyTracker {
             return;
         }
         if let Some(start) = start {
-            self.by_pos
-                .push((Span::new(*start, pos), RenderProperty::Toggle(toggle)));
+            self.add_pos_span(*start, pos, RenderProperty::Toggle(toggle));
             self.toggle_map.remove(&toggle);
         } else {
             self.toggle_map.insert(toggle, pos);
@@ -245,14 +240,21 @@ impl PropertyTracker {
     /// This is used as an attempt to recover alignment after a
     /// double-width character that may not be exactly double-width.
     pub(super) fn add_align_to(&mut self, start: BufferPos, end: BufferPos, col: Column) {
-        self.by_pos
-            .push((Span::new(start, end), RenderProperty::AlignTo(col)));
+        self.add_pos_span(start, end, RenderProperty::AlignTo(col));
     }
 
     /// Mark a newline character as a wrap line.
     pub(super) fn add_wrap_line(&mut self, start: BufferPos, end: BufferPos) {
-        self.by_pos
-            .push((Span::new(start, end), RenderProperty::Wrapline));
+        self.add_pos_span(start, end, RenderProperty::Wrapline)
+    }
+
+    /// Add an entry to `by_pos`.
+    ///
+    /// This function ignores empty spans.
+    fn add_pos_span(&mut self, start: BufferPos, end: BufferPos, prop: RenderProperty) {
+        if start < end {
+            self.by_pos.push((Span::new(start, end), prop));
+        }
     }
 
     /// Build final properties spans
@@ -277,7 +279,7 @@ impl PropertyTracker {
             buf.push((Span::open(pos), RenderProperty::Link(link)));
         }
 
-        let (mut translated, untranslatable) = point_buf.translate();
+        let (translated, untranslatable) = point_buf.translate();
 
         // If positions were skipped, some spans may not have been
         // translated. Check the calls to report_cell and
@@ -286,7 +288,7 @@ impl PropertyTracker {
             untranslatable.is_empty(),
             "Untranslatable: {untranslatable:?}"
         );
-        buf.append(&mut translated);
+        buf.extend(translated.into_iter().filter(|(span, _)| !span.is_empty()));
 
         buf
     }
@@ -409,4 +411,658 @@ fn set_text_property(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEFAULT_FG: Color = Color::Named(NamedColor::Foreground);
+    const DEFAULT_BG: Color = Color::Named(NamedColor::Background);
+    const RED: Color = Color::Named(NamedColor::Red);
+    const GREEN: Color = Color::Named(NamedColor::Green);
+    const BLUE: Color = Color::Named(NamedColor::Blue);
+    const YELLOW: Color = Color::Named(NamedColor::Yellow);
+
+    fn sort_key(
+        item: &(Span<BufferPos>, RenderProperty),
+    ) -> (BufferPos, Option<BufferPos>, String) {
+        (
+            *item.0.start(),
+            item.0.end().copied(),
+            format!("{:?}", item.1),
+        )
+    }
+
+    fn assert_spans_eq(
+        mut expected: Vec<(Span<BufferPos>, RenderProperty)>,
+        mut actual: Vec<(Span<BufferPos>, RenderProperty)>,
+    ) {
+        expected.sort_by_key(sort_key);
+        actual.sort_by_key(sort_key);
+        assert_eq!(expected, actual);
+    }
+
+    fn link(uri: &str) -> Hyperlink {
+        Hyperlink::new(None::<String>, uri.to_string())
+    }
+
+    fn default_spans(origin: BufferPos) -> Vec<(Span<BufferPos>, RenderProperty)> {
+        vec![
+            (Span::open(origin), RenderProperty::Fg(DEFAULT_FG)),
+            (Span::open(origin), RenderProperty::Bg(DEFAULT_BG)),
+        ]
+    }
+
+    #[test]
+    fn empty() {
+        let tracker = PropertyTracker::new(BufferPos(10), ToggleProperty::ON_TERMINAL);
+
+        let spans = tracker.build();
+
+        assert_spans_eq(default_spans(BufferPos(10)), spans);
+    }
+
+    #[test]
+    fn fg_at_origin() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_fg(BufferPos(1), RED);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(RED)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn fg_changes() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_fg(BufferPos(5), RED);
+        tracker.set_fg(BufferPos(10), BLUE);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (
+                    Span::new(BufferPos(1), BufferPos(5)),
+                    RenderProperty::Fg(DEFAULT_FG),
+                ),
+                (
+                    Span::new(BufferPos(5), BufferPos(10)),
+                    RenderProperty::Fg(RED),
+                ),
+                (Span::open(BufferPos(10)), RenderProperty::Fg(BLUE)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn fg_same_color() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_fg(BufferPos(5), RED);
+        tracker.set_fg(BufferPos(8), RED);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (
+                    Span::new(BufferPos(1), BufferPos(5)),
+                    RenderProperty::Fg(DEFAULT_FG),
+                ),
+                (Span::open(BufferPos(5)), RenderProperty::Fg(RED)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn fg_changed_twice_at_same_pos() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_fg(BufferPos(5), RED);
+        tracker.set_fg(BufferPos(5), BLUE);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (
+                    Span::new(BufferPos(1), BufferPos(5)),
+                    RenderProperty::Fg(DEFAULT_FG),
+                ),
+                (Span::open(BufferPos(5)), RenderProperty::Fg(BLUE)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn bg_at_origin() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_bg(BufferPos(1), GREEN);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(GREEN)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn bg_changes() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_bg(BufferPos(3), GREEN);
+        tracker.set_bg(BufferPos(7), YELLOW);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(3)),
+                    RenderProperty::Bg(DEFAULT_BG),
+                ),
+                (
+                    Span::new(BufferPos(3), BufferPos(7)),
+                    RenderProperty::Bg(GREEN),
+                ),
+                (Span::open(BufferPos(7)), RenderProperty::Bg(YELLOW)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn bg_same_color() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_bg(BufferPos(3), GREEN);
+        tracker.set_bg(BufferPos(6), GREEN);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(3)),
+                    RenderProperty::Bg(DEFAULT_BG),
+                ),
+                (Span::open(BufferPos(3)), RenderProperty::Bg(GREEN)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn bg_changed_twice_at_same_pos() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_bg(BufferPos(3), GREEN);
+        tracker.set_bg(BufferPos(3), YELLOW);
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(3)),
+                    RenderProperty::Bg(DEFAULT_BG),
+                ),
+                (Span::open(BufferPos(3)), RenderProperty::Bg(YELLOW)),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn link_open_at_end() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url = link("https://example.com");
+
+        tracker.set_link(BufferPos(5), Some(url.clone()));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((Span::open(BufferPos(5)), RenderProperty::Link(url)));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn link_closed() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url = link("https://example.com");
+
+        tracker.set_link(BufferPos(5), Some(url.clone()));
+        tracker.set_link(BufferPos(10), None);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(5), BufferPos(10)),
+            RenderProperty::Link(url),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn same_link() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url = link("https://example.com");
+
+        tracker.set_link(BufferPos(5), Some(url.clone()));
+        tracker.set_link(BufferPos(8), Some(url.clone()));
+        tracker.set_link(BufferPos(10), None);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(5), BufferPos(10)),
+            RenderProperty::Link(url),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn different_links() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url1 = link("https://example.com/1");
+        let url2 = link("https://example.com/2");
+
+        tracker.set_link(BufferPos(5), Some(url1.clone()));
+        tracker.set_link(BufferPos(8), Some(url2.clone()));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(5), BufferPos(8)),
+            RenderProperty::Link(url1),
+        ));
+        expected.push((Span::open(BufferPos(8)), RenderProperty::Link(url2)));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn link_cleared_at_same_pos() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_link(BufferPos(5), Some(link("https://example.com")));
+        tracker.set_link(BufferPos(5), None);
+        let spans = tracker.build();
+
+        assert_spans_eq(default_spans(BufferPos(1)), spans);
+    }
+
+    #[test]
+    fn link_replaced_at_same_pos() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url2 = link("https://example.com/2");
+
+        tracker.set_link(BufferPos(5), Some(link("https://example.com/1")));
+        tracker.set_link(BufferPos(5), Some(url2.clone()));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((Span::open(BufferPos(5)), RenderProperty::Link(url2)));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn toggle_set_at_end() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::open(BufferPos(4)),
+            RenderProperty::Toggle(ToggleProperty::Bold),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn toggle() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
+        tracker.set_toggle(BufferPos(9), ToggleProperty::Bold, false);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(4), BufferPos(9)),
+            RenderProperty::Toggle(ToggleProperty::Bold),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn toggle_with_redundant_calls() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(2), ToggleProperty::Bold, false);
+        tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
+        tracker.set_toggle(BufferPos(6), ToggleProperty::Bold, true);
+        tracker.set_toggle(BufferPos(9), ToggleProperty::Bold, false);
+        tracker.set_toggle(BufferPos(12), ToggleProperty::Bold, false);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(4), BufferPos(9)),
+            RenderProperty::Toggle(ToggleProperty::Bold),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn toggle_reopened() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(2), ToggleProperty::Italic, true);
+        tracker.set_toggle(BufferPos(5), ToggleProperty::Italic, false);
+        tracker.set_toggle(BufferPos(8), ToggleProperty::Italic, true);
+        tracker.set_toggle(BufferPos(10), ToggleProperty::Italic, false);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(2), BufferPos(5)),
+            RenderProperty::Toggle(ToggleProperty::Italic),
+        ));
+        expected.push((
+            Span::new(BufferPos(8), BufferPos(10)),
+            RenderProperty::Toggle(ToggleProperty::Italic),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn multiple_overlapping_toggles() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(2), ToggleProperty::Bold, true);
+        tracker.set_toggle(BufferPos(4), ToggleProperty::Italic, true);
+        tracker.set_toggle(BufferPos(8), ToggleProperty::Bold, false);
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(2), BufferPos(8)),
+            RenderProperty::Toggle(ToggleProperty::Bold),
+        ));
+        expected.push((
+            Span::open(BufferPos(4)),
+            RenderProperty::Toggle(ToggleProperty::Italic),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn toggle_disabled_at_same_pos() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.set_toggle(BufferPos(5), ToggleProperty::Bold, true);
+        tracker.set_toggle(BufferPos(5), ToggleProperty::Bold, false);
+        let spans = tracker.build();
+
+        assert_spans_eq(default_spans(BufferPos(1)), spans);
+    }
+
+    #[test]
+    fn add_align_to() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.add_align_to(BufferPos(3), BufferPos(4), Column(5));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(3), BufferPos(4)),
+            RenderProperty::AlignTo(Column(5)),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn add_wrap_line() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+
+        tracker.add_wrap_line(BufferPos(10), BufferPos(11));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(10), BufferPos(11)),
+            RenderProperty::Wrapline,
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn add_col_span() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let cell = Cell::default();
+        tracker.add_col_span(Line(0), Column(0), Column(2), ToggleProperty::Indent);
+
+        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(3));
+        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(4));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(1), BufferPos(4)),
+            RenderProperty::Toggle(ToggleProperty::Indent),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn add_col_span_translated_using_report_line_end() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let cell = Cell::default();
+        tracker.add_col_span(Line(0), Column(1), Column(3), ToggleProperty::RightPrompt);
+
+        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
+        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
+        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(2), BufferPos(4)),
+            RenderProperty::Toggle(ToggleProperty::RightPrompt),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn add_col_span_multiple_lines() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let cell = Cell::default();
+        tracker.add_col_span(Line(0), Column(0), Column(2), ToggleProperty::Indent);
+        tracker.add_col_span(Line(1), Column(1), Column(3), ToggleProperty::RightPrompt);
+
+        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
+        tracker.report_line_end(None, Point::new(Line(0), Column(2)), BufferPos(3));
+        tracker.report_cell(&cell, Point::new(Line(1), Column(0)), BufferPos(4));
+        tracker.report_cell(&cell, Point::new(Line(1), Column(1)), BufferPos(5));
+        tracker.report_cell(&cell, Point::new(Line(1), Column(2)), BufferPos(6));
+        tracker.report_line_end(None, Point::new(Line(1), Column(3)), BufferPos(7));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::new(BufferPos(1), BufferPos(3)),
+            RenderProperty::Toggle(ToggleProperty::Indent),
+        ));
+        expected.push((
+            Span::new(BufferPos(5), BufferPos(7)),
+            RenderProperty::Toggle(ToggleProperty::RightPrompt),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn add_col_span_collapsing_to_empty_span_is_skipped() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let cell = Cell::default();
+        tracker.add_col_span(Line(0), Column(0), Column(1), ToggleProperty::Indent);
+
+        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_line_end(None, Point::new(Line(0), Column(1)), BufferPos(1));
+        let spans = tracker.build();
+
+        assert_spans_eq(default_spans(BufferPos(1)), spans);
+    }
+
+    #[test]
+    #[should_panic(expected = "Untranslatable")]
+    fn add_col_span_untranslatable_panics() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        tracker.add_col_span(Line(0), Column(0), Column(3), ToggleProperty::Indent);
+
+        tracker.build();
+    }
+
+    #[test]
+    fn report_cell() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let url = link("https://example.com");
+        let mut styled = Cell::default();
+        styled.fg = RED;
+        styled.bg = BLUE;
+        styled.flags = Flags::BOLD | Flags::ITALIC | Flags::UNDERLINE | Flags::INVERSE;
+        styled.set_hyperlink(Some(url.clone()));
+        let plain = Cell::default();
+
+        tracker.report_cell(&styled, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_cell(&plain, Point::new(Line(0), Column(1)), BufferPos(2));
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Fg(RED),
+                ),
+                (Span::open(BufferPos(2)), RenderProperty::Fg(DEFAULT_FG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Bg(BLUE),
+                ),
+                (Span::open(BufferPos(2)), RenderProperty::Bg(DEFAULT_BG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Link(url),
+                ),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Toggle(ToggleProperty::Bold),
+                ),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Toggle(ToggleProperty::Italic),
+                ),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Toggle(ToggleProperty::Underline),
+                ),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Toggle(ToggleProperty::Inverse),
+                ),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn report_cell_respects_configured_toggles() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), &[ToggleProperty::Bold]);
+        let mut cell = Cell::default();
+        cell.flags = Flags::BOLD | Flags::ITALIC | Flags::UNDERLINE | Flags::INVERSE;
+
+        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
+        let spans = tracker.build();
+
+        let mut expected = default_spans(BufferPos(1));
+        expected.push((
+            Span::open(BufferPos(1)),
+            RenderProperty::Toggle(ToggleProperty::Bold),
+        ));
+        assert_spans_eq(expected, spans);
+    }
+
+    #[test]
+    fn report_line_end_with_cell() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut styled = Cell::default();
+        styled.fg = RED;
+        styled.flags = Flags::BOLD;
+        let plain = Cell::default();
+
+        tracker.report_cell(&styled, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_line_end(Some(&plain), Point::new(Line(0), Column(1)), BufferPos(2));
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Fg(RED),
+                ),
+                (Span::open(BufferPos(2)), RenderProperty::Fg(DEFAULT_FG)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+                (
+                    Span::new(BufferPos(1), BufferPos(2)),
+                    RenderProperty::Toggle(ToggleProperty::Bold),
+                ),
+            ],
+            spans,
+        );
+    }
+
+    #[test]
+    fn report_line_end_without_cell() {
+        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut styled = Cell::default();
+        styled.fg = RED;
+        styled.flags = Flags::BOLD;
+
+        tracker.report_cell(&styled, Point::new(Line(0), Column(0)), BufferPos(1));
+        tracker.report_line_end(None, Point::new(Line(0), Column(1)), BufferPos(2));
+        let spans = tracker.build();
+
+        assert_spans_eq(
+            vec![
+                (Span::open(BufferPos(1)), RenderProperty::Fg(RED)),
+                (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
+                (
+                    Span::open(BufferPos(1)),
+                    RenderProperty::Toggle(ToggleProperty::Bold),
+                ),
+            ],
+            spans,
+        );
+    }
 }

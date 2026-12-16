@@ -1,6 +1,6 @@
-#![allow(dead_code)] // work in progress
-use std::cmp::Ordering;
+use std::cmp::{Ordering, max, min};
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 /// Range spans.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,18 +41,18 @@ impl<T: Ord> Span<T> {
     }
 
     #[inline]
-    pub(crate) fn is_open(&self) -> bool {
-        self.end.is_open()
-    }
-
-    #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         !self.end.comes_after(&self.start)
     }
 
+    /// Apply the given transformation to span start and optionally
+    /// end and return a new instance with the result.
     #[inline]
-    pub(crate) fn contains(&self, position: &T) -> bool {
-        self.start <= *position && self.end.comes_after(position)
+    pub(crate) fn map<T2: Ord>(&self, transform: impl Fn(&T) -> T2 + Clone) -> Span<T2> {
+        Span {
+            start: transform(&self.start),
+            end: self.end.map(transform),
+        }
     }
 }
 
@@ -76,18 +76,6 @@ enum EndBound<T: Ord> {
 }
 
 impl<T: Ord> EndBound<T> {
-    /// Return true if this is an open bound.
-    #[inline]
-    fn is_open(&self) -> bool {
-        matches!(self, EndBound::Open)
-    }
-
-    /// Return true if this is a closed bound.
-    #[inline]
-    fn is_closed(&self) -> bool {
-        matches!(self, EndBound::Closed(_))
-    }
-
     /// Return an optional reference to this bound.
     #[inline]
     fn as_optional_ref(&self) -> Option<&T> {
@@ -105,6 +93,16 @@ impl<T: Ord> EndBound<T> {
         match self {
             EndBound::Open => true,
             EndBound::Closed(end) => *position < *end,
+        }
+    }
+
+    /// Transform the end value, if there is one and return a new
+    /// instance with the result..
+    #[inline]
+    fn map<T2: Ord>(&self, transform: impl FnOnce(&T) -> T2) -> EndBound<T2> {
+        match self {
+            EndBound::Open => EndBound::Open,
+            EndBound::Closed(end) => EndBound::Closed(transform(end)),
         }
     }
 }
@@ -132,6 +130,79 @@ impl<T: Ord + std::fmt::Debug> std::fmt::Debug for EndBound<T> {
             EndBound::Open => f.write_str("..."),
             EndBound::Closed(end) => end.fmt(f),
         }
+    }
+}
+
+/// Associate spans with values.
+///
+/// Spans may overlap. Multiple values may be associated with a given
+/// span.
+pub(crate) struct SpanTree<T: Ord, V> {
+    /// A two-level tree.
+    ///
+    /// The first level tracks range ends, the second-level tree
+    /// tracks range starts.
+    ///
+    /// WARNING: when removing entries, clean up the vector and
+    /// second-level trees, so there are no empty vector or empty
+    /// second-level trees.
+    tree: BTreeMap<EndBound<T>, BTreeMap<T, Vec<V>>>,
+}
+
+impl<T: Ord, V> SpanTree<T, V> {
+    pub(crate) fn new() -> Self {
+        SpanTree {
+            tree: BTreeMap::new(),
+        }
+    }
+
+    /// Insert a value associated with a span.
+    pub(crate) fn insert(&mut self, span: Span<T>, value: V) {
+        let start_tree = self.tree.entry(span.end).or_default();
+        start_tree.entry(span.start).or_default().push(value);
+    }
+
+    /// Return values whose range overlaps with `span`, together with
+    /// their span, in arbitrary order.
+    ///
+    /// The returned values are associated with a span trimmed to fit
+    /// within `span`.
+    pub(crate) fn range<'a>(
+        &'a self,
+        span: &Span<T>,
+    ) -> impl Iterator<Item = (Span<T>, &'a V)> + use<'a, T, V>
+    where
+        T: Clone,
+    {
+        let query_start = span.start.clone();
+        let query_end = span.end.clone();
+        (!span.is_empty())
+            .then(|| {
+                let min_end = EndBound::Closed(query_start.clone());
+                self.tree
+                    .range((Bound::Excluded(min_end), Bound::Unbounded))
+            })
+            .into_iter()
+            .flatten()
+            .flat_map(move |(end, start_tree)| {
+                let trimmed_end = min(end, &query_end).clone();
+                let starts = match &trimmed_end {
+                    EndBound::Closed(end) => {
+                        start_tree.range((Bound::Unbounded, Bound::Excluded(end)))
+                    }
+                    EndBound::Open => start_tree.range(..),
+                };
+                let query_start = query_start.clone();
+                starts.flat_map(move |(start, values)| {
+                    let trimmed_span = Span {
+                        start: max(start, &query_start).clone(),
+                        end: trimmed_end.clone(),
+                    };
+                    values
+                        .iter()
+                        .map(move |value| (trimmed_span.clone(), value))
+                })
+            })
     }
 }
 
@@ -205,20 +276,21 @@ impl<F: Ord + Clone, T: Ord + Clone, V> SpanTranslator<F, T, V> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn span_contains() -> anyhow::Result<()> {
-        assert!(!Span::new(1, 3).contains(&0));
-        assert!(Span::new(1, 3).contains(&1));
-        assert!(Span::new(1, 3).contains(&2));
-        assert!(!Span::new(1, 3).contains(&3));
-
-        assert!(!Span::open(2).contains(&1));
-        assert!(Span::open(2).contains(&2));
-        assert!(Span::open(2).contains(&3));
-        assert!(Span::open(2).contains(&4));
-        assert!(Span::open(2).contains(&100));
-
-        Ok(())
+    /// Compare expected spans against an iterator, ignoring order.
+    fn assert_spans_eq<T: Ord + std::fmt::Debug, V: Ord + std::fmt::Debug>(
+        mut expected: Vec<(Span<T>, V)>,
+        actual: impl Iterator<Item = (Span<T>, V)>,
+    ) {
+        let mut actual: Vec<_> = actual.collect();
+        let cmp = |(s1, v1): &(Span<T>, V), (s2, v2): &(Span<T>, V)| {
+            s1.start
+                .cmp(&s2.start)
+                .then_with(|| s1.end.cmp(&s2.end))
+                .then_with(|| v1.cmp(v2))
+        };
+        expected.sort_by(cmp);
+        actual.sort_by(cmp);
+        assert_eq!(expected, actual);
     }
 
     #[test]
@@ -250,5 +322,144 @@ mod tests {
         assert!(EndBound::Closed(1) < EndBound::Closed(2));
         assert!(EndBound::Closed(100) < EndBound::Open);
         assert!(EndBound::Open > EndBound::Closed(100));
+    }
+
+    #[test]
+    fn range_empty_tree() {
+        let tree: SpanTree<i32, &str> = SpanTree::new();
+
+        let actual: Vec<_> = tree.range(&Span::new(1, 5)).collect();
+
+        assert_eq!(Vec::<(Span<i32>, &&str)>::new(), actual);
+    }
+
+    #[test]
+    fn range_empty_query_span() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 10), "a");
+        tree.insert(Span::open(1), "b");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 5)).collect();
+
+        assert_eq!(Vec::<(Span<i32>, &&str)>::new(), actual);
+    }
+
+    #[test]
+    fn range_excludes_non_overlapping_and_adjacent() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 3), "before");
+        tree.insert(Span::new(3, 5), "adjacent_before");
+        tree.insert(Span::new(10, 12), "adjacent_after");
+        tree.insert(Span::new(12, 15), "after");
+        tree.insert(Span::open(10), "open_at_end");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 10)).collect();
+
+        assert_eq!(Vec::<(Span<i32>, &&str)>::new(), actual);
+    }
+
+    #[test]
+    fn range_excludes_empty_stored_span() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(7, 7), "empty");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 10)).collect();
+
+        assert_eq!(Vec::<(Span<i32>, &&str)>::new(), actual);
+    }
+
+    #[test]
+    fn range_includes_contained_spans_untrimmed() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(5, 10), "exact");
+        tree.insert(Span::new(6, 8), "inside");
+
+        assert_spans_eq(
+            vec![(Span::new(5, 10), &"exact"), (Span::new(6, 8), &"inside")],
+            tree.range(&Span::new(5, 10)),
+        );
+    }
+
+    #[test]
+    fn range_trims_span_overlapping_start() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 7), "a");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 10)).collect();
+
+        assert_eq!(vec![(Span::new(5, 7), &"a")], actual);
+    }
+
+    #[test]
+    fn range_trims_span_overlapping_end() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(7, 15), "a");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 10)).collect();
+
+        assert_eq!(vec![(Span::new(7, 10), &"a")], actual);
+    }
+
+    #[test]
+    fn range_trims_span_covering_query() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 15), "a");
+
+        let actual: Vec<_> = tree.range(&Span::new(5, 10)).collect();
+
+        assert_eq!(vec![(Span::new(5, 10), &"a")], actual);
+    }
+
+    #[test]
+    fn range_trims_open_spans_to_closed_query() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::open(1), "before");
+        tree.insert(Span::open(7), "inside");
+
+        assert_spans_eq(
+            vec![(Span::new(5, 10), &"before"), (Span::new(7, 10), &"inside")],
+            tree.range(&Span::new(5, 10)),
+        );
+    }
+
+    #[test]
+    fn range_with_open_query_span() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 5), "adjacent_before");
+        tree.insert(Span::new(1, 7), "overlapping_start");
+        tree.insert(Span::open(1), "open_before");
+        tree.insert(Span::new(6, 8), "closed_after");
+        tree.insert(Span::open(6), "open_after");
+
+        assert_spans_eq(
+            vec![
+                (Span::new(5, 7), &"overlapping_start"),
+                (Span::open(5), &"open_before"),
+                (Span::new(6, 8), &"closed_after"),
+                (Span::open(6), &"open_after"),
+            ],
+            tree.range(&Span::open(5)),
+        );
+    }
+
+    #[test]
+    fn range_multiple_overlapping_spans() {
+        let mut tree = SpanTree::new();
+        tree.insert(Span::new(1, 10), "outer");
+        tree.insert(Span::new(2, 6), "inner");
+        tree.insert(Span::new(5, 7), "same_start_first");
+        tree.insert(Span::new(5, 7), "same_start_second");
+        tree.insert(Span::new(6, 9), "later");
+
+        assert_spans_eq(
+            vec![
+                (Span::new(5, 8), &"outer"),
+                (Span::new(5, 6), &"inner"),
+                (Span::new(5, 7), &"same_start_first"),
+                (Span::new(5, 7), &"same_start_second"),
+                (Span::new(6, 8), &"later"),
+            ],
+            tree.range(&Span::new(5, 8)),
+        );
     }
 }

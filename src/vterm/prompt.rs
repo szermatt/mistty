@@ -217,7 +217,7 @@ impl Prompt {
 
 /// Tracks shell prompts (via OSC 133, bracketed paste, or regexp) and
 /// detects/cleans up the shell `PROMPT_SP` hack.
-pub(super) struct PromptTracker {
+pub(crate) struct PromptTracker {
     /// Prompt stack, from the older (front) to the most recent (back).
     ///
     /// Even the most recent prompt may have already been closed.
@@ -271,7 +271,6 @@ impl PromptTracker {
     }
 
     /// Return all tracked prompts, from oldest to most recent.
-    #[cfg(test)] // for now
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Prompt> {
         self.stack.iter()
     }

@@ -234,6 +234,11 @@ passed to `mistty--create-term`."
 (cl-defgeneric mistty--term-empty-screen-p (_term)
   "Return non-nil if the screen is completely empty.")
 
+(cl-defgeneric mistty--term-mark-ended-prompt (_term _prompt _prompt-beg)
+  "Mark regions of ended PROMPT at PROMPT-BEG in TERM."
+
+  nil)
+
 (provide 'mistty-term)
 
 ;;; mistty-term.el ends here

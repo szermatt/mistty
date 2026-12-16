@@ -242,7 +242,6 @@ impl ScrollPoint {
     }
 
     /// ScrollPoint at the beginning of a line
-    #[cfg(test)]
     pub(crate) fn bol(line: Scrolline) -> Self {
         ScrollPoint {
             line,
@@ -256,6 +255,11 @@ impl ScrollPoint {
 
         (line, col)
     }
+
+    /// Return a new instance pointing to the beginning of the current line
+    pub(crate) fn at_bol(&self) -> Self {
+        Self::bol(self.line)
+    }
 }
 
 impl<'e> IntoLisp<'e> for &ScrollPoint {
@@ -267,5 +271,21 @@ impl<'e> IntoLisp<'e> for &ScrollPoint {
 impl<'e> IntoLisp<'e> for ScrollPoint {
     fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
         IntoLisp::into_lisp(&self, env)
+    }
+}
+
+impl Add<Column> for ScrollPoint {
+    type Output = ScrollPoint;
+
+    #[inline]
+    fn add(self, rhs: Column) -> ScrollPoint {
+        ScrollPoint::new(self.line, self.col + rhs)
+    }
+}
+
+impl AddAssign<Column> for ScrollPoint {
+    #[inline]
+    fn add_assign(&mut self, rhs: Column) {
+        self.col += rhs;
     }
 }

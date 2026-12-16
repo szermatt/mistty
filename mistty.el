@@ -754,6 +754,17 @@ This map is active whenever the current buffer is in MisTTY mode."
 (setplist 'mistty--category-indent
           '(mistty-skip indent))
 
+;; Text property category for the main prompt, when set using OSC133.
+;;
+;; This include just the text from the beginning of the line where
+;; user input start to where user input start. On a multi-line prompt,
+;; there might be unmarked header lines before that.
+(setplist 'mistty--category-prompt
+          '(field prompt
+               inhibit-line-move-field-capture t
+               front-sticky (field inhibit-line-move-field-capture)
+               rear-nonsticky t))
+
 ;; Text property category for right prompts.
 ;;
 ;; The first character of the right prompt is marked with -start and
@@ -1783,9 +1794,7 @@ Also updates prompt and point."
         (mistty--update-secondary-mode))
 
       (when (mistty--prompt-realized prompt)
-        (mistty--mark-continue-prompts prompt prompt-beg)
-        (mistty--mark-right-prompt prompt-beg)
-        (mistty--mark-prompt-fields prompt prompt-beg))
+        (mistty--mark-continue-prompts prompt prompt-beg))
 
       (when prompt-opened
         (mistty--run-hook-at prompt-beg mistty-prompt-opened-hook))))
@@ -1813,64 +1822,6 @@ PROMPT starts at PROMPT-START, a position in the current buffer."
                 (mistty--detect-continue-prompt bol))
       (cl-incf scrolline)
       (setq bol (mistty--bol bol 2)))))
-
-(defun mistty--mark-right-prompt (prompt-beg)
-  "Set text properties on the right prompt from PROMPT-BEG to eol."
-  (let* ((line-end (max prompt-beg (mistty--eol prompt-beg)))
-         (pos (text-property-any prompt-beg line-end 'mistty-skip 'right-prompt)))
-    (when (and pos (> line-end pos))
-      (put-text-property pos line-end 'yank-handler '(nil "" nil nil)))))
-
-(defun mistty--mark-prompt-fields (prompt prompt-beg)
-  "If user input start is known in PROMPT, mark fields.
-
-PROMPT-BEG must be the position in the current buffer of the beginning
-of the prompt.
-
-Fields allow the like of `beginning-of-line' and `end-of-line' to ignore
-prompt and right prompts."
-  (when-let* ((start-scrolline (mistty--prompt-start prompt))
-              (input-start (mistty--prompt-user-input-start prompt))
-              (input-start-scrolline (car input-start))
-              (input-start-chars (cdr input-start))
-              (bol (if (> input-start-scrolline start-scrolline)
-                       (save-excursion
-                         (goto-char prompt-beg)
-                         (mistty--move-scrollines (- input-start-scrolline start-scrolline))
-                         (point))
-                     prompt-beg))
-              (end (mistty--eol bol))
-              (start-pos (min end (+ bol input-start-chars))))
-    (when (> start-pos bol)
-      (add-text-properties
-       bol start-pos
-       '(field prompt
-               inhibit-line-move-field-capture t
-               front-sticky (field inhibit-line-move-field-capture)
-               rear-nonsticky t)))
-    (when-let* ((right-prompt-start
-                 (when (> end start-pos)
-                   (text-property-any start-pos end 'mistty-skip 'right-prompt))))
-      ;; Give room for the point to go one column past the beginning
-      ;; of the right prompt to not confuse field-aware commands
-      ;; such as backward-word.
-      (cl-incf right-prompt-start)
-      (setq end right-prompt-start))
-    (let ((pos end))
-      (while (and (eq ?  (char-before pos))
-                  (eq 'trailing (get-text-property (1- pos) 'mistty-skip)))
-        (cl-decf pos))
-      (when (> end pos)
-        ;; Give room to allow the cursor to go to the end of the line
-        ;; and continue typing without leaving the field.
-        (cl-incf pos))
-      (when (> end pos)
-        (add-text-properties
-         pos end
-         '(field trailing
-                 inhibit-line-move-field-capture t
-                 front-sticky (field inhibit-line-move-field-capture)
-                 rear-nonsticky t))))))
 
 (defun mistty--self-insert-line-echoed-p (self-insert-line)
   "Return non-nil if SELF-INSERT-LINE has been echoed back at point."
@@ -2194,8 +2145,7 @@ Returns the list of closed realized prompts, in chronological order."
                (mistty--term-mouse-reporting mistty--term))
               (mistty--update-secondary-mode))
             (mistty--mark-continue-prompts prompt prompt-beg)
-            (mistty--mark-right-prompt prompt-beg)
-            (mistty--mark-prompt-fields prompt prompt-beg)
+            (mistty--term-mark-ended-prompt mistty--term prompt prompt-beg)
             (put-text-property
              prompt-beg prompt-end
              'mistty-input-id (mistty--prompt-input-id prompt))

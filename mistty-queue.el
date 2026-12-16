@@ -302,7 +302,7 @@ send, in reverse order."
       (pcase-exhaustive
           (unwind-protect
               (cl-block nil
-                (mistty-with-errors-logged "Interaction failed"
+                (mistty-with-errors-logged "interaction"
                   (let ((ret (mistty--interact-next interact value)))
                     (when-let* ((p (mistty--interact-pending-output interact)))
                       (push p pending-outputs))

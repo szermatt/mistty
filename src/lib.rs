@@ -302,7 +302,7 @@ pub(crate) fn render<'a>(
 ) -> Result<Value<'a>> {
     let result = render::render(
         env,
-        term.vterm.screen_mut(),
+        &mut term.vterm,
         &mut term.render_index,
         cursor_marker,
         Scrolline(skip_above),

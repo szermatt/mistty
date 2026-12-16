@@ -1,9 +1,10 @@
 mod properties;
 
 use crate::gridext::{CellExt, RowExt};
-use crate::render::properties::{PropertyTracker, ToggleProperty};
+use crate::render::properties::{PropertyTracker, RenderProperty, ToggleProperty};
+use crate::span::{Span, SpanTree};
 use crate::types::{ScrollPoint, Scrolline};
-use crate::vterm::Screen;
+use crate::vterm::{PromptTracker, Screen, VTerm};
 use crate::{gridext::GridExt, types::BufferPos};
 use alacritty_terminal::Grid;
 use alacritty_terminal::grid::{Dimensions, Row};
@@ -11,6 +12,7 @@ use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Cell;
 use emacs::{Env, IntoLisp, Result, Transfer, Value};
+use std::cell::LazyCell;
 use std::cmp::max;
 use std::collections::BTreeSet;
 use std::iter;
@@ -32,6 +34,7 @@ emacs::use_symbols! {
 fn write_scrollback<'a>(
     env: &Env,
     screen: &'a Screen,
+    spans: &SpanTree<ScrollPoint, RenderProperty>,
     iter: impl Iterator<Item = (ScrollPoint, Line, &'a Row<Cell>)>,
 ) -> Result<usize> {
     let origin = BufferPos::point(env)?;
@@ -41,13 +44,15 @@ fn write_scrollback<'a>(
     );
     let mut pos = origin;
     let mut scrollines = 0;
-    for (_, line, row) in iter {
+    for (line_sp, line, row) in iter {
         if let Some(right_col) = last_written_cell(row) {
-            for (col, cell) in row.iter_to(right_col + 1) {
+            let end_col = right_col + 1;
+            tracker.add_scrollpoint_spans_for_line(spans, line_sp, line, end_col);
+            for (col, cell) in row.iter_to(end_col) {
                 tracker.report_cell(cell, Point::new(line, col), pos);
                 pos += cell.append_content(&mut as_string);
             }
-            tracker.report_line_end(None, Point::new(line, Column(row.len())), pos);
+            tracker.report_line_end(None, Point::new(line, end_col), pos);
         }
         if !row.is_wrapped() {
             as_string.push('\n');
@@ -67,12 +72,14 @@ fn write_scrollback<'a>(
 /// Render the state of the terminal in a way Emacs understands.
 pub(crate) fn render<'a>(
     env: &'a Env,
-    screen: &mut Screen,
+    vterm: &mut VTerm,
     render_index: &mut RenderIndex,
     cursor_marker: Value,
     skip_above: Scrolline,
 ) -> Result<Value<'a>> {
-    let damage = screen.damaged_lines();
+    let damage = vterm.screen_mut().damaged_lines();
+    let screen = vterm.screen();
+    let spans = LazyCell::new(|| build_spans(vterm.prompts()));
 
     let mut iter = screen
         .scrolline_iter()
@@ -83,26 +90,30 @@ pub(crate) fn render<'a>(
         write_scrollback(
             env,
             screen,
+            &spans,
             iter::from_fn(|| iter.next_if(|(p, _, _)| p.line < screen_top)),
         )?;
     }
 
-    let mut render = Render::init(env, screen, render_index)?;
-    let start = render.start;
-    let top = if screen.mode().contains(TermMode::ALT_SCREEN) {
+    let top;
+    let mut render;
+    if screen.mode().contains(TermMode::ALT_SCREEN) {
         drop(iter); // ignore skip_above to render fullscreen terminal
 
+        render = Render::init(env, screen, None, render_index)?;
         render.render_screen(damage)?;
 
-        screen_top
+        top = screen_top;
     } else {
-        render.render(iter.map(|(_, l, r)| (l, r)), damage)?;
+        render = Render::init(env, screen, Some(&spans), render_index)?;
+        render.render(iter, damage)?;
 
-        max(screen_top, skip_above)
+        top = max(screen_top, skip_above);
     };
+    let start = render.start;
     render.move_cursor_marker(cursor_marker)?;
 
-    screen.reset_damage();
+    vterm.screen_mut().reset_damage();
 
     env.cons(start, top)
 }
@@ -111,6 +122,7 @@ pub(crate) fn render<'a>(
 struct Render<'a> {
     env: &'a Env,
     screen: &'a Screen,
+    spans: Option<&'a SpanTree<ScrollPoint, RenderProperty>>,
     render_index: &'a mut RenderIndex,
 
     /// Position of the point at the time the render operation
@@ -123,11 +135,17 @@ struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
-    fn init(env: &'a Env, screen: &'a Screen, render_index: &'a mut RenderIndex) -> Result<Self> {
+    fn init(
+        env: &'a Env,
+        screen: &'a Screen,
+        spans: Option<&'a SpanTree<ScrollPoint, RenderProperty>>,
+        render_index: &'a mut RenderIndex,
+    ) -> Result<Self> {
         let start = BufferPos::point(env)?;
         Ok(Self {
             env,
             screen,
+            spans,
             render_index,
             start,
             cursor_pos: None,
@@ -137,12 +155,16 @@ impl<'a> Render<'a> {
     /// Render the screen, skipping blank lines at the end (prompt mode).
     fn render(
         &mut self,
-        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+        iter: impl Iterator<Item = (ScrollPoint, Line, &'a Row<Cell>)>,
         damage: Option<Vec<Line>>,
     ) -> Result<()> {
         let last_written = last_written_line(self.screen.grid()).unwrap_or(Line(0));
 
-        self.render_internal(iter, last_written, damage)
+        self.render_internal(
+            iter.map(|(sp, l, row)| (Some(sp), l, row)),
+            last_written,
+            damage,
+        )
     }
 
     /// Render the whole screen (fullscreen mode).
@@ -150,7 +172,12 @@ impl<'a> Render<'a> {
         let grid = self.screen.grid();
         let last_line = grid.bottommost_line();
 
-        self.render_internal(grid.ranged_iter(Line(0), last_line + 1), last_line, damage)
+        self.render_internal(
+            grid.ranged_iter(Line(0), last_line + 1)
+                .map(|(l, row)| (None, l, row)),
+            last_line,
+            damage,
+        )
     }
 
     /// Move the given marker to the cursor position.
@@ -170,7 +197,7 @@ impl<'a> Render<'a> {
 
     fn render_internal(
         &mut self,
-        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+        iter: impl Iterator<Item = (Option<ScrollPoint>, Line, &'a Row<Cell>)>,
         last_line_to_render: Line,
         damage: Option<Vec<Line>>,
     ) -> Result<()> {
@@ -178,7 +205,7 @@ impl<'a> Render<'a> {
         let mut iter = iter.peekable();
         let first_line_to_render = iter
             .peek()
-            .map(|(l, _)| *l)
+            .map(|(_, l, _)| *l)
             .unwrap_or(self.screen.grid().bottommost_line() + 1);
         // Since we always want to render the line the cursor is
         // on we might need to render lines past
@@ -204,12 +231,15 @@ impl<'a> Render<'a> {
                 .collect::<BTreeSet<Line>>();
 
             let mut line_at_point = first_line_to_render;
-            for (line, row) in iter.filter(|(l, _)| damage.contains(l)) {
+            for (sp, line, row) in iter {
+                if !damage.contains(&line) {
+                    continue;
+                }
                 let line_pos = BufferPos::bol(env, line - line_at_point)?;
                 env.call(goto_char, (line_pos,))?;
                 let next_line_pos = BufferPos::bol(env, Line(1))?;
                 env.call(delete_region, (line_pos, next_line_pos))?;
-                self.render_lines(iter::once((line, row)))?;
+                self.render_lines(iter::once((sp, line, row)))?;
                 line_at_point = line + 1;
             }
 
@@ -230,7 +260,7 @@ impl<'a> Render<'a> {
         } else {
             env.call(delete_region, (self.start, BufferPos::point_max(env)?))?;
             if first_line_to_render <= actual_last_line {
-                self.render_lines(iter.take_while(|(l, _)| *l <= actual_last_line))?;
+                self.render_lines(iter.take_while(|(_, l, _)| *l <= actual_last_line))?;
             }
         }
         self.render_index.increment();
@@ -272,7 +302,7 @@ impl<'a> Render<'a> {
     /// position, otherwise it leaves it alone.
     pub(crate) fn render_lines(
         &mut self,
-        iter: impl Iterator<Item = (Line, &'a Row<Cell>)>,
+        iter: impl Iterator<Item = (Option<ScrollPoint>, Line, &'a Row<Cell>)>,
     ) -> Result<()> {
         let env = self.env;
         let grid = self.screen.grid();
@@ -282,7 +312,7 @@ impl<'a> Render<'a> {
         let mut as_string = String::new();
         // TODO: estimate string size to avoid reallocation? use something else than a string?
         let mut pos = origin;
-        for (line, row) in iter {
+        for (sp, line, row) in iter {
             let last_written = last_written_cell(row).map(|c| c + 1);
             let end_col = if line == cursor_point.line
                 && last_written.is_none_or(|v| v < cursor_point.column)
@@ -298,6 +328,9 @@ impl<'a> Render<'a> {
             }
             if let Some(col) = indent_end {
                 tracker.add_col_span(line, Column(0), col, ToggleProperty::Indent);
+            }
+            if let (Some(line_sp), Some(spans)) = (sp, &self.spans) {
+                tracker.add_scrollpoint_spans_for_line(spans, line_sp, line, end_col);
             }
 
             let mut wide_chars = 0;
@@ -431,6 +464,25 @@ fn last_written_line(grid: &Grid<Cell>) -> Option<Line> {
     }
 
     None
+}
+
+/// Build ScrollPoint-based `RenderProperty` spans for prompts.
+///
+/// The returned value defines text properties to be set for specific
+/// areas of active and archived prompts.
+fn build_spans(prompts: &PromptTracker) -> SpanTree<ScrollPoint, RenderProperty> {
+    let mut spans = SpanTree::new();
+
+    for prompt in prompts.iter() {
+        if let Some(point) = &prompt.options.user_input_start {
+            spans.insert(
+                Span::new(point.at_bol(), point.clone()),
+                RenderProperty::Toggle(ToggleProperty::Prompt),
+            );
+        }
+    }
+
+    spans
 }
 
 /// Tag identifying a render operation, stored in an Emacs text

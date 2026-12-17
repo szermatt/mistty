@@ -205,7 +205,7 @@ once that function returns."
           (system-type 'darwin)
           (mistty-alacritty-arch "aarch64")
           (data (let ((default-directory mistty-install-src-dir))
-                  (shell-command-to-string "tar czf - Cargo.* src/*.rs"))))
+                  (shell-command-to-string "tar czf - Cargo.* src"))))
       (ignore-error error
         (kill-buffer mistty-install-buffer))
       (mistty-run-test-server

@@ -150,7 +150,10 @@ Register processors with `mistty--accum-add-processor'."
   push-down-f
   ;; Return a small buffer of data processed before. Call it through
   ;; mistty--accum-ctx-look-back.
-  look-back-f)
+  look-back-f
+  ;; Force post-processors to run (no-arg function).
+  ;; Call it through mistty--accum-ctx-force-post-process.
+  force-post-process-f)
 
 (defsubst mistty--accum-ctx-look-back (ctx)
   "Return a small buffer of data just processed from CTX.
@@ -184,6 +187,17 @@ is interrupted."
 
 CTX is the context passed to the current processor."
   (funcall (mistty--accum-ctx-push-down-f ctx) str))
+
+(defsubst mistty--accum-ctx-force-post-process (ctx)
+  "Force post-processors to run.
+
+Post-processing is normally run automatically after processing some
+data. This call is useful in cases where, while there is no new data to
+send to the final filter, state has changed that should be taken into
+account by the post-processor.
+
+CTX is the context passed to the current processor."
+  (funcall (mistty--accum-ctx-force-post-process-f ctx)))
 
 (defun mistty--make-accumulator (dest &optional immediate-preproc)
   "Make an accumulator that sends process output to DEST.
@@ -374,6 +388,11 @@ mistty--accum whose slots can be accessed."
                                (ring-ref look-back-ring (- len i 1))))
              str))
 
+         ;; Force post-processors to run even if no data was sent to
+         ;; the destination.
+         (force-post-process ()
+           (setq needs-postprocessing t))
+
          ;; Process any data in unprocessed and move it to processed.
          (process-data (proc)
            (while (not (mistty--fifo-empty-p unprocessed))
@@ -406,7 +425,8 @@ mistty--accum whose slots can be accessed."
                                         (unless (buffer-live-p (process-buffer proc))
                                           (throw 'mistty-abort-processor nil)))
                              :push-down-f #'push-down
-                             :look-back-f #'look-back)
+                             :look-back-f #'look-back
+                             :force-post-process-f #'force-post-process)
                             matching))))
 
                    (if (and overall-hold-back-regexp
@@ -438,17 +458,18 @@ mistty--accum whose slots can be accessed."
                     (unwind-protect
                         (progn
                           (setq recursion-guard t)
-                          (cl-block nil
-                            (while t
-                              (post-process proc)
+                          (while
+                              (progn
+                                (post-process proc)
 
-                              ;; Rerun if data accumulated while
-                              ;; post-processing, as a post-processor
-                              ;; may have called
-                              ;; accept-process-output.
-                              (if (mistty--fifo-empty-p processed)
-                                  (cl-return)
-                                (flush proc)))))
+                                ;; Data accumulated while
+                                ;; post-processing, as a
+                                ;; post-processor may have called
+                                ;; accept-process-output.
+                                (unless (mistty--fifo-empty-p processed)
+                                  (flush proc))
+
+                                needs-postprocessing)))
                       (setq recursion-guard nil)))))
 
             ;; not immediate-preproc

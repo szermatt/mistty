@@ -392,6 +392,15 @@ entire screen. This destroys any marker set on the terminal zone of the
 buffer. With this variable set, `mistty--refresh' uses a slower form of
 refresh tries to be clever about where markers should go.")
 
+(defvar-local mistty--sync-update-mode nil
+  "If non-nil, hold off on refreshing the screen.
+
+This is turned on and off by the application, using DEC Private Mode
+2026.")
+
+(defvar-local mistty--sync-update-mode-timer nil
+  "Timer for running refresh if sync-update-mode isn't turned off.")
+
 (defvar-local mistty--truncate-timer nil
   "An idle timer that'll truncate the buffer.
 
@@ -1030,7 +1039,7 @@ window."
                           (mistty--with-live-buffer work-buffer
                             (mistty--request-mouse-reporting val)))))
                  (accum (process-filter (mistty--term-proc term))))
-            (mistty--add-sync-buffers accum work-buffer)
+            (mistty--add-sync-buffers term accum work-buffer)
             (mistty--attach term)
             (mistty--check-buffer-focus (current-buffer))
             (mistty--wrap-capf-functions)
@@ -1054,6 +1063,7 @@ exits."
   (setq mistty--mouse-reporting nil)
   (setq mistty--mouse-reporting-requested nil)
   (setq mistty--report-focus nil)
+  (mistty--disable-sync-update-mode)
   (mistty--set-cursor-visible t))
 
 (defun mistty--request-mouse-reporting (val)
@@ -1487,11 +1497,11 @@ buffer is killed."
        ;; continue
        t))))
 
-(defun mistty--add-sync-buffers (accum work-buffer)
+(defun mistty--add-sync-buffers (term accum work-buffer)
   "Sync the terminal region of WORK-BUFFER.
 
 This function updates the state of ACCUM as necessary to keep the
-terminal region of WORK-BUFFER in sync with the terminal."
+terminal region of WORK-BUFFER in sync with TERM."
 
   ;; Mark the terminal region as needing refresh as soon as the
   ;; processor filter is called. This might be in the middle of a
@@ -1503,23 +1513,58 @@ terminal region of WORK-BUFFER in sync with the terminal."
      (mistty--with-live-buffer work-buffer
        (mistty--needs-refresh))))
 
+  (mistty--accum-add-processor
+   accum
+   '(seq CSI "?2026h")
+   (lambda (_ctx _str)
+     (mistty--with-live-buffer work-buffer
+       (mistty--enable-sync-update-mode))))
+
+  (mistty--accum-add-processor
+   accum
+   '(seq CSI "?2026l")
+   (lambda (ctx _str)
+     (mistty--with-live-buffer work-buffer
+       (mistty--disable-sync-update-mode)
+
+       ;; The post-processors, which run refresh, might not run at
+       ;; all if there's nothing else in the buffer. We want them to
+       ;; run because now they can refresh the display.
+       (mistty--accum-ctx-force-post-process ctx))))
+
+  (mistty--accum-add-processor
+   accum
+   '(seq CSI "?2026$p")
+   (lambda (_ctx _str)
+     (mistty--with-live-buffer work-buffer
+       (let ((proc (mistty--term-proc term)))
+         (when (process-live-p proc)
+           (let ((response (if mistty--sync-update-mode
+                               "\e[?2026;1$y"
+                             "\e[?2026;2$y")))
+             (mistty-log "SEND %S" response)
+             (process-send-string proc response)))))))
+
   ;; Refresh the terminal region of the work buffer after data has
   ;; been processed.
   (mistty--accum-add-post-processor
    accum
    (lambda ()
      (mistty--with-live-buffer work-buffer
-       (if mistty--queue
-           (progn
-             (mistty--cancel-timeout mistty--queue)
-             (mistty--refresh)
-             (unless (mistty--term-empty-screen-p mistty--term)
-               ;; Don't bother reporting an empty screen as
-               ;; intermediate state; it would just serve to
-               ;; invalidate markers.
-               (mistty--dequeue mistty--queue 'intermediate))
-             (mistty--dequeue-with-timer mistty--queue 'stable))
-         (mistty--refresh)))))
+       (unless mistty--sync-update-mode
+         (if mistty--queue
+             (progn
+               (mistty--cancel-timeout mistty--queue)
+               (mistty--refresh)
+               (unless (mistty--term-empty-screen-p mistty--term)
+                 ;; Don't bother reporting an empty screen as
+                 ;; intermediate state; it would just serve to
+                 ;; invalidate markers.
+                 (mistty--dequeue mistty--queue 'intermediate))
+               (mistty--dequeue-with-timer mistty--queue 'stable))
+
+           ;; No queue
+           (mistty--refresh))))))
 
   ;; Truncate work buffer
   (mistty--accum-add-post-processor
@@ -1540,6 +1585,29 @@ terminal region of WORK-BUFFER in sync with the terminal."
          (setq mistty--check-window-size-timer
                (run-with-idle-timer
                 0.6 nil #'mistty--check-window-size work-buffer)))))))
+
+(defun mistty--disable-sync-update-mode ()
+  "Disable sync update mode, turning on refresh again."
+  (mistty-log "sync-update-mode OFF")
+  (setq mistty--sync-update-mode nil)
+  (when mistty--sync-update-mode-timer
+    (cancel-timer mistty--sync-update-mode-timer)
+    (setq mistty--sync-update-mode-timer nil)))
+
+(defun mistty--enable-sync-update-mode ()
+  "Enable sync update mode, temporarily turning off refresh."
+  (mistty-log "sync-update-mode ON")
+  (setq mistty--sync-update-mode t)
+       (unless mistty--sync-update-mode-timer
+         (setq mistty--sync-update-mode-timer
+               (run-with-timer
+                0.15 nil
+                (lambda (buf)
+                  (mistty--with-live-buffer buf
+                    (setq mistty--sync-update-mode-timer nil)
+                    (setq mistty--sync-update-mode nil)
+                    (mistty--refresh)))
+                (current-buffer)))))
 
 (defun mistty--scroll-after-clear ()
   "Scroll the main window to the top of the screen.
@@ -1669,6 +1737,7 @@ Also updates prompt and point."
             (and mistty--need-refresh
                  (null mistty--changesets)
                  (not mistty--inhibit)
+                 (not mistty--sync-update-mode)
                  (not (memq (mistty--queue-interact-type mistty--queue)
                             '(replay limited-replay cursor-to-point)))))
     (let* ((old-point-max (point-max))

@@ -469,3 +469,58 @@
 
       (should (equal "foo----bar"
                      (mistty-test-proc-buffer-string proc))))))
+
+(ert-deftest mistty-accum-force-post-process ()
+  (mistty-with-test-process (proc)
+    (let ((accum (mistty--make-accumulator (process-filter proc)))
+          (post-process-count 0))
+      (set-process-filter proc accum)
+
+      (mistty--accum-add-processor
+       accum '(seq ESC ?a) #'ignore)
+
+      (mistty--accum-add-processor
+       accum '(seq ESC ?b)
+       (lambda (ctx _)
+         (mistty--accum-ctx-force-post-process ctx)))
+
+      (mistty--accum-add-post-processor
+       accum
+       (lambda ()
+         (cl-incf post-process-count)))
+
+      (funcall accum proc "\ea")
+      (should (equal 0 post-process-count))
+
+      (funcall accum proc "\eb")
+      (should (equal 1 post-process-count))
+      (should (equal "" (mistty-test-proc-buffer-string proc))))))
+
+(ert-deftest mistty-accum-force-post-process-immediate-preproc ()
+  (mistty-with-test-process (proc)
+    (let ((accum (mistty--make-accumulator
+                  (process-filter proc) 'immediate))
+          (post-process-count 0))
+      (set-process-filter proc accum)
+
+      (mistty--accum-add-processor
+       accum '(seq ESC ?a) #'ignore)
+
+      (mistty--accum-add-processor
+       accum '(seq ESC ?b)
+       (lambda (ctx _)
+         (mistty--accum-ctx-force-post-process ctx)))
+
+      (mistty--accum-add-post-processor
+       accum
+       (lambda ()
+         (cl-incf post-process-count)
+         (when (= post-process-count 1)
+           (funcall accum proc "\eb"))))
+
+      (funcall accum proc "\ea")
+      (should (equal 0 post-process-count))
+
+      (funcall accum proc "\eb")
+      (should (equal 2 post-process-count))
+      (should (equal "" (mistty-test-proc-buffer-string proc))))))

@@ -10663,3 +10663,63 @@ trap osc133_preexec DEBUG
     (mistty-send-command)
     (mistty-wait-for-output :test (lambda () (null mistty-proc)))
     (should (eq 'dead (car called)))))
+
+(mistty-deftest mistty-test-sync-update-mode-single-chunk (:type all)
+  (mistty-send-text "printf '\\e[?2026hhello world\\e[?2026l\\n'")
+  (should (equal "hello world" (mistty-send-and-capture-command-output)))
+  (should-not mistty--sync-update-mode)
+  (should-not mistty--sync-update-mode-timer))
+
+(mistty-deftest mistty-test-sync-update-mode-query (:type all)
+  (let ((start (point)))
+    (mistty--send-string
+     mistty-proc
+     (concat "stty -echo; "
+             "printf '\\e[?2026$p'; read -r -d y r1; "
+             "printf '\\e[?2026h\\e[?2026$p'; read -r -d y r2; "
+             "printf '\\e[?2026l\\e[?2026$p'; read -r -d y r3; "
+             "stty echo; "
+             "printf 'RES:%s|%s|%s\\n' \"${r1}y\" \"${r2}y\" \"${r3}y\" | cat -v\n"))
+    (mistty-wait-for-output :start start :regexp "^RES:.*$")
+    (should (equal "RES:^[[?2026;2$y|^[[?2026;1$y|^[[?2026;2$y"
+                   (match-string 0)))))
+
+(mistty-deftest mistty-test-sync-update-mode-defers-refresh (:type all)
+  (mistty--send-string
+   mistty-proc
+   "stty -echo; printf '\\e[?2026hDEFERRED''_OUTPUT\\n'; read -r _; printf '\\e[?2026l\'; read -r _; stty echo\n")
+  (mistty-wait-for-output
+   :test (lambda ()
+           (and mistty--sync-update-mode mistty--need-refresh)))
+  (should mistty--sync-update-mode-timer)
+  (cancel-timer mistty--sync-update-mode-timer) ;; In case the test runs slow
+  (should-not (save-excursion
+                (goto-char (point-min))
+                (search-forward "DEFERRED_OUTPUT" nil 'noerror)))
+
+  ;; End sync update mode
+  (mistty--send-string mistty-proc "\n")
+  (mistty-wait-for-output :str "DEFERRED_OUTPUT")
+  (should-not mistty--sync-update-mode)
+  (should-not mistty--sync-update-mode-timer))
+
+(mistty-deftest mistty-test-sync-update-mode-timeout (:type all)
+  (mistty--send-string
+   mistty-proc
+   "printf '\\e[?2026hTIMEOUT''_OUTPUT\\n'; read -r _\n")
+  (mistty-wait-for-output
+   :test (lambda () (and mistty--sync-update-mode mistty--need-refresh)))
+  (let ((timer mistty--sync-update-mode-timer)
+        (has-timeout-output
+         (lambda ()
+           (save-excursion
+             (goto-char (point-min))
+             (search-forward "TIMEOUT_OUTPUT" nil 'noerror)))))
+    (should-not (funcall has-timeout-output))
+  
+    ;; The timer times out. This forces a refresh so the output should
+    ;; contain TIMEOUT_OUTPUT right away.
+    (timer-event-handler timer)
+    (should (funcall has-timeout-output))))
+
+

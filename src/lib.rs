@@ -4,6 +4,7 @@ mod gridext;
 mod input;
 mod kbd;
 mod mouse;
+mod parser;
 mod render;
 pub(crate) mod span;
 #[cfg(test)]

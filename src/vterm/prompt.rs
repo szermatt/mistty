@@ -1,12 +1,11 @@
 use std::collections::VecDeque;
 
-use crate::decode;
+use crate::parser::osc133::{ClickLine, NewPromptOptions};
 use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::changes::{ChangeCollector, VTermChange};
 use crate::vterm::screen::Screen;
 use alacritty_terminal::index::Point;
 use alacritty_terminal::term::TermMode;
-use alacritty_terminal::vte::ansi;
 use emacs::{IntoLisp, Result, Value};
 
 emacs::use_functions! {
@@ -49,7 +48,7 @@ pub(crate) enum PromptChange {
     /// Report that the current command has finished and at what
     /// scrolline. The command line can be retrieved from the previous
     /// prompt, now ended.
-    CommandFinished(Option<u8>, Scrolline),
+    CommandFinished(Option<i32>, Scrolline),
 }
 
 #[derive(PartialEq, Eq, Debug, Copy, Clone)]
@@ -409,10 +408,10 @@ impl PromptTracker {
     /// Handle OSC 133 A.
     ///
     /// Returns the new scrolline above which modifications should be watched, if any.
-    pub(super) fn osc133_prompt_start(
+    pub(super) fn new_prompt(
         &mut self,
         screen: &Screen,
-        args: ansi::KeyValueArgs<'_>,
+        options: &NewPromptOptions,
         changes: &mut ChangeCollector,
     ) -> Option<Scrolline> {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
@@ -420,9 +419,7 @@ impl PromptTracker {
         }
         let start = screen.scrolline_at_cursor();
         let watch_target = self.report_prompt(PromptSource::Osc133, start, changes);
-        if Some("1") == args.get("click_events") {
-            // kitty extension, from https://sw.kovidgoyal.net/kitty/shell-integration/#notes-for-shell-developers
-            // click_events=2 is not supported here
+        if options.click_events {
             self.update(
                 PromptOptions {
                     movement_type: Some(MovementType::Click),
@@ -430,8 +427,7 @@ impl PromptTracker {
                 },
                 changes,
             );
-        } else if Some("1") == args.get("special_key") {
-            // also a kitty extension
+        } else if options.special_key {
             self.update(
                 PromptOptions {
                     movement_type: Some(MovementType::Multiline),
@@ -441,31 +437,29 @@ impl PromptTracker {
                 },
                 changes,
             );
-        } else {
-            // From https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md
-            match args.get("cl") {
-                Some("line") => self.update(
+        } else if let Some(cl) = options.cl {
+            match cl {
+                ClickLine::Line => self.update(
                     PromptOptions {
                         movement_type: Some(MovementType::Line),
                         ..PromptOptions::default()
                     },
                     changes,
                 ),
-                Some("m") => self.update(
+                ClickLine::Multiline => self.update(
                     PromptOptions {
                         movement_type: Some(MovementType::Multiline),
                         ..PromptOptions::default()
                     },
                     changes,
                 ),
-                Some("v") | Some("w") => self.update(
+                ClickLine::Vertical => self.update(
                     PromptOptions {
                         movement_type: Some(MovementType::Vertical),
                         ..PromptOptions::default()
                     },
                     changes,
                 ),
-                _ => {}
             }
         }
 
@@ -473,7 +467,7 @@ impl PromptTracker {
     }
 
     /// Handle OSC 133 B.
-    pub(super) fn osc133_command_start(&mut self, screen: &Screen, changes: &mut ChangeCollector) {
+    pub(super) fn user_input_start(&mut self, screen: &Screen, changes: &mut ChangeCollector) {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
@@ -492,37 +486,23 @@ impl PromptTracker {
     /// Handle OSC 133 C.
     ///
     /// Returns the new scrolline above which modifications should be watched, if any.
-    pub(super) fn osc133_command_executed(
+    pub(super) fn command_start(
         &mut self,
         screen: &Screen,
-        args: ansi::KeyValueArgs<'_>,
+        cmdline: Option<String>,
         changes: &mut ChangeCollector,
     ) -> Option<Scrolline> {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
             return None;
         }
-        if self.has_active() {
-            if let Some(s) = args.get("cmdline_url")
-                && let Ok(decoded) = percent_encoding::percent_decode_str(s).decode_utf8()
-            {
-                self.update(
-                    PromptOptions {
-                        cmdline: Some(decoded.to_string()),
-                        ..PromptOptions::default()
-                    },
-                    changes,
-                );
-            } else if let Some(s) = args.get("cmdline")
-                && let Some(decoded) = decode::bash_printf_q(s)
-            {
-                self.update(
-                    PromptOptions {
-                        cmdline: Some(decoded.to_string()),
-                        ..PromptOptions::default()
-                    },
-                    changes,
-                );
-            }
+        if cmdline.is_some() && self.has_active() {
+            self.update(
+                PromptOptions {
+                    cmdline,
+                    ..PromptOptions::default()
+                },
+                changes,
+            );
         }
         self.osc133_command_end(screen, changes)
     }
@@ -530,10 +510,10 @@ impl PromptTracker {
     /// Handle OSC 133 D.
     ///
     /// Returns the new scrolline above which modifications should be watched, if any.
-    pub(super) fn osc133_command_finished(
+    pub(super) fn command_finished(
         &mut self,
         screen: &Screen,
-        exit_status: Option<u8>,
+        exit_code: Option<i32>,
         changes: &mut ChangeCollector,
     ) -> Option<Scrolline> {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
@@ -541,8 +521,7 @@ impl PromptTracker {
         }
         let cursor = screen.scrolline_at_cursor();
         changes.record(VTermChange::Prompt(PromptChange::CommandFinished(
-            exit_status,
-            cursor,
+            exit_code, cursor,
         )));
         self.osc133_command_end(screen, changes)
     }
@@ -1498,29 +1477,6 @@ mod tests {
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     cmdline: Some(String::new()),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-            ],
-            fixture.vterm.collect_changes().unwrap()
-        );
-    }
-
-    #[test]
-    fn detect_osc133_cmdline_url_preferred_over_cmdline() {
-        let mut fixture = Fixture::setup(20, 10);
-        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07echo\r\n");
-        fixture.process_bytes(b"\x1b]133;C;cmdline=from\\ q;cmdline_url=from%20url\x07");
-
-        assert_eq!(
-            vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
-                    ..PromptOptions::default()
-                })),
-                VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    cmdline: Some("from url".to_string()),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),

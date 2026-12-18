@@ -13,13 +13,15 @@ mod screen;
 mod testing;
 mod watcher;
 
+use crate::parser::osc133::NewPromptOptions;
+use crate::parser::osc133::Osc133Handler;
+use crate::parser::osc133::PromptKind;
 use crate::types::Scrolline;
 use crate::vterm::changes::ChangeCollector;
 use crate::vterm::screen::SCROLLBACK_SIZE;
 use crate::vterm::watcher::Watcher;
 use alacritty_terminal::index::Point;
 use alacritty_terminal::term::Config;
-use alacritty_terminal::vte::ansi;
 use emacs::Result;
 
 // re-exports
@@ -206,41 +208,45 @@ impl VTerm {
         }
     }
 
-    fn osc133_prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
-        if let Some(target) =
-            self.prompts
-                .osc133_prompt_start(&self.screen, args, &mut self.changes)
-        {
-            self.track_modifications_above(target);
-        }
-    }
-
-    fn osc133_command_start(&mut self) {
-        self.prompts
-            .osc133_command_start(&self.screen, &mut self.changes);
-    }
-
-    fn osc133_command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
-        if let Some(target) =
-            self.prompts
-                .osc133_command_executed(&self.screen, args, &mut self.changes)
-        {
-            self.track_modifications_above(target);
-        }
-    }
-
-    fn osc133_command_finished(&mut self, exit_status: Option<u8>) {
-        if let Some(target) =
-            self.prompts
-                .osc133_command_finished(&self.screen, exit_status, &mut self.changes)
-        {
-            self.track_modifications_above(target);
-        }
-    }
-
     /// End any active prompt. This is called when the terminal is reset.
-    fn reset_prompt(&mut self, end: Scrolline) {
+    fn reset_prompts(&mut self, end: Scrolline) {
         self.prompts.reset(end, &mut self.changes);
+    }
+}
+
+impl Osc133Handler for VTerm {
+    fn new_prompt(&mut self, options: &NewPromptOptions) {
+        if let Some(target) = self
+            .prompts
+            .new_prompt(&self.screen, options, &mut self.changes)
+        {
+            self.track_modifications_above(target);
+        }
+    }
+
+    fn prompt_start(&mut self, _kind: Option<PromptKind>) {}
+
+    fn user_input_start(&mut self) {
+        self.prompts
+            .user_input_start(&self.screen, &mut self.changes);
+    }
+
+    fn command_start(&mut self, cmdline: Option<String>) {
+        if let Some(target) = self
+            .prompts
+            .command_start(&self.screen, cmdline, &mut self.changes)
+        {
+            self.track_modifications_above(target);
+        }
+    }
+
+    fn command_finished(&mut self, exit_code: Option<i32>) {
+        if let Some(target) =
+            self.prompts
+                .command_finished(&self.screen, exit_code, &mut self.changes)
+        {
+            self.track_modifications_above(target);
+        }
     }
 }
 

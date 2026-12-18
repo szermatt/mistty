@@ -1,23 +1,23 @@
 use crate::gridext::GridExt;
+use crate::parser::Parser;
+use crate::parser::osc133::{NewPromptOptions, Osc133Handler, PromptKind};
 use crate::vterm::{VTerm, VTermChange};
-#[cfg(test)]
-use alacritty_terminal::event::Event;
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{
     self, Attr, ClearMode, Handler, KeyboardModes, KeyboardModesApplyBehavior, ModifyOtherKeys,
-    NamedPrivateMode, PrivateMode, Processor,
+    NamedPrivateMode, PrivateMode,
 };
 
 pub(crate) struct VTermProcessor {
-    processor: Processor,
+    parser: Parser,
 }
 
 impl VTermProcessor {
     pub(crate) fn new() -> Self {
         Self {
-            processor: Processor::new(),
+            parser: Parser::new(),
         }
     }
 
@@ -33,12 +33,14 @@ impl VTermProcessor {
             return;
         }
         let mut handler = HandlerProxy::new(vterm, listener);
-        self.processor.advance(&mut handler, bytes);
+        self.parser.process_bytes(&mut handler, bytes);
         handler.flush_events();
     }
 
     #[cfg(test)]
     pub(crate) fn process_bytes_ignore_events(&mut self, vterm: &mut VTerm, bytes: &[u8]) {
+        use alacritty_terminal::event::Event;
+
         struct IgnoreEvents {}
         impl EventListener for IgnoreEvents {
             fn send_event(&self, _event: Event) {}
@@ -67,6 +69,7 @@ impl VTermProcessor {
 /// require allocating a separate flag for that.
 pub(super) struct HandlerProxy<'a, L: EventListener> {
     vterm: &'a mut VTerm,
+
     listener: L,
 }
 
@@ -325,7 +328,7 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
         let screen_top = self.vterm.screen.scrolline_at_screen_top();
         let saved_rows = self.vterm.screen.take_history();
 
-        self.vterm.reset_prompt(screen_top);
+        self.vterm.reset_prompts(screen_top);
         self.vterm.screen.inner_mut().reset_state();
         self.vterm.screen.restore_history(saved_rows);
         self.vterm.screen.init_cursor_flags();
@@ -530,29 +533,31 @@ impl<'a, L: EventListener> Handler for HandlerProxy<'a, L> {
             .set_scp(char_path, update_mode);
     }
 
-    /// OSC 133 A
-    fn prompt_start(&mut self, args: ansi::KeyValueArgs<'_>) {
-        self.vterm.osc133_prompt_start(args);
-    }
-
-    /// OSC 133 B
-    fn command_start(&mut self) {
-        self.vterm.osc133_command_start();
-    }
-
-    /// OSC 133 C
-    fn command_executed(&mut self, args: ansi::KeyValueArgs<'_>) {
-        self.vterm.osc133_command_executed(args);
-    }
-
-    /// OSC 133 D
-    fn command_finished(&mut self, exit_status: Option<u8>) {
-        self.vterm.osc133_command_finished(exit_status);
-    }
-
     /// OSC 7
     fn set_cwd(&mut self, url: Option<&str>) {
         self.vterm.record(VTermChange::Cwd(url.map(str::to_string)));
+    }
+}
+
+impl<'a, L: EventListener> Osc133Handler for HandlerProxy<'a, L> {
+    fn new_prompt(&mut self, options: &NewPromptOptions) {
+        self.vterm.new_prompt(options);
+    }
+
+    fn prompt_start(&mut self, kind: Option<PromptKind>) {
+        self.vterm.prompt_start(kind);
+    }
+
+    fn user_input_start(&mut self) {
+        self.vterm.user_input_start();
+    }
+
+    fn command_start(&mut self, cmdline: Option<String>) {
+        self.vterm.command_start(cmdline);
+    }
+
+    fn command_finished(&mut self, exit_code: Option<i32>) {
+        self.vterm.command_finished(exit_code);
     }
 }
 

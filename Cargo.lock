@@ -583,7 +583,7 @@ checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 [[package]]
 name = "vte"
 version = "0.15.0"
-source = "git+https://github.com/szermatt/vte.git#08a84e62d7d21368554398e76060b03364a09b24"
+source = "git+https://github.com/szermatt/vte.git?branch=mistty#5e43bee9043cb1d312d030c020943aab0c5a6a77"
 dependencies = [
  "arrayvec",
  "bitflags",

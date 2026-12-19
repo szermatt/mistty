@@ -544,8 +544,8 @@ impl<'a, L: EventListener> Osc133Handler for HandlerProxy<'a, L> {
         self.vterm.new_prompt(options);
     }
 
-    fn prompt_start(&mut self, kind: Option<PromptKind>) {
-        self.vterm.prompt_start(kind);
+    fn mark_prompt_start(&mut self, kind: Option<PromptKind>) {
+        self.vterm.mark_prompt_start(kind);
     }
 
     fn user_input_start(&mut self) {

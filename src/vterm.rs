@@ -224,7 +224,7 @@ impl Osc133Handler for VTerm {
         }
     }
 
-    fn prompt_start(&mut self, _kind: Option<PromptKind>) {}
+    fn mark_prompt_start(&mut self, _kind: Option<PromptKind>) {}
 
     fn user_input_start(&mut self) {
         self.prompts

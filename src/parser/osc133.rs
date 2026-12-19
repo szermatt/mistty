@@ -18,7 +18,7 @@ pub(crate) trait Osc133Handler {
     ///
     /// This is typically only used for marking right prompts, as
     /// `new_prompt` implicitly marks the start of a prompt.
-    fn prompt_start(&mut self, _kind: Option<PromptKind>);
+    fn mark_prompt_start(&mut self, _kind: Option<PromptKind>);
 
     /// Mark the start of the command the user types, after a prompt
     /// (OSC 133 command `B`).
@@ -170,7 +170,7 @@ pub(crate) fn parse<H: Osc133Handler>(params: &[&[u8]], handler: &mut H) {
                     _ => {}
                 }
             }
-            handler.prompt_start(kind);
+            handler.mark_prompt_start(kind);
         }
         b"B" => {
             handler.user_input_start();
@@ -230,7 +230,7 @@ mod tests {
             self.calls.push(Call::NewPrompt(options.clone()));
         }
 
-        fn prompt_start(&mut self, kind: Option<PromptKind>) {
+        fn mark_prompt_start(&mut self, kind: Option<PromptKind>) {
             self.calls.push(Call::PromptStart(kind));
         }
 

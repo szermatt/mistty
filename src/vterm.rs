@@ -7,7 +7,7 @@ mod damage;
 mod events;
 mod handler;
 mod options;
-mod prompt;
+pub(crate) mod prompt;
 mod screen;
 #[cfg(test)]
 mod testing;
@@ -18,6 +18,8 @@ use crate::parser::osc133::Osc133Handler;
 use crate::parser::osc133::PromptKind;
 use crate::types::Scrolline;
 use crate::vterm::changes::ChangeCollector;
+use crate::vterm::prompt::Prompt;
+use crate::vterm::prompt::PromptTracker;
 use crate::vterm::screen::SCROLLBACK_SIZE;
 use crate::vterm::watcher::Watcher;
 use alacritty_terminal::index::Point;
@@ -29,9 +31,6 @@ pub(crate) use crate::vterm::changes::VTermChange;
 pub(crate) use crate::vterm::events::EventProcessor;
 pub(crate) use crate::vterm::handler::VTermProcessor;
 pub(crate) use crate::vterm::options::VTermOptions;
-pub(crate) use crate::vterm::prompt::MovementType;
-pub(crate) use crate::vterm::prompt::Prompt;
-pub(crate) use crate::vterm::prompt::PromptTracker;
 pub(crate) use crate::vterm::screen::Screen;
 
 /// Virtual Terminal for MisTTY that keeps its data in memory.

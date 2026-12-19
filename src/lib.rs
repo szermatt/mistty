@@ -12,12 +12,11 @@ pub mod testing;
 mod types;
 mod vterm;
 
-use crate::{
-    kbd::EmacsKey,
-    render::RenderIndex,
-    types::Scrolline,
-    vterm::{MovementType, VTerm, VTermOptions, VTermProcessor},
-};
+use crate::kbd::EmacsKey;
+use crate::render::RenderIndex;
+use crate::types::Scrolline;
+use crate::vterm::prompt::MovementType;
+use crate::vterm::{VTerm, VTermOptions, VTermProcessor};
 use alacritty_terminal::grid::Dimensions;
 use emacs::{Env, IntoLisp, Result, Value, Vector, defun};
 

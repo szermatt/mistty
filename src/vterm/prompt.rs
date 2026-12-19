@@ -212,6 +212,16 @@ impl Prompt {
     pub(crate) fn is_ended(&self) -> bool {
         self.end.is_some()
     }
+
+    /// True if `line` is part of the current prompt.
+    pub(crate) fn contains(&self, line: Scrolline) -> bool {
+        line >= self.start && !self.ends_before(line)
+    }
+
+    /// True if `line` is at or after prompt end.
+    pub(crate) fn ends_before(&self, line: Scrolline) -> bool {
+        self.end.is_some_and(|end| end <= line)
+    }
 }
 
 /// Tracks shell prompts (via OSC 133, bracketed paste, or regexp) and
@@ -1875,5 +1885,88 @@ mod tests {
         assert!(tracker.iter().next().is_none());
         assert_eq!(None, tracker.current());
         assert_eq!(Scrolline(0), tracker.scrollback_boundary());
+    }
+
+    #[test]
+    fn prompt_contains_for_ended_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(2),
+            end: Some(Scrolline(5)),
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.contains(Scrolline(1)));
+        assert!(prompt.contains(Scrolline(2)));
+        assert!(prompt.contains(Scrolline(4)));
+        assert!(!prompt.contains(Scrolline(5)));
+    }
+
+    #[test]
+    fn prompt_ends_for_ended_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(2),
+            end: Some(Scrolline(5)),
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.ends_before(Scrolline(4)));
+        assert!(prompt.ends_before(Scrolline(5)));
+        assert!(prompt.ends_before(Scrolline(6)));
+    }
+
+    #[test]
+    fn prompt_contains_for_active_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(2),
+            end: None,
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.contains(Scrolline(1)));
+        assert!(prompt.contains(Scrolline(2)));
+        assert!(prompt.contains(Scrolline(100)));
+    }
+
+    #[test]
+    fn prompt_ends_before_for_active_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(2),
+            end: None,
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.ends_before(Scrolline(0)));
+        assert!(!prompt.ends_before(Scrolline(100)));
+    }
+
+    #[test]
+    fn prompt_contains_for_empty_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(3),
+            end: Some(Scrolline(3)),
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.contains(Scrolline(2)));
+        assert!(!prompt.contains(Scrolline(3)));
+        assert!(!prompt.contains(Scrolline(4)));
+    }
+
+    #[test]
+    fn prompt_ends_before_for_empty_prompt() {
+        let prompt = Prompt {
+            start: Scrolline(3),
+            end: Some(Scrolline(3)),
+            source: PromptSource::Osc133,
+            options: PromptOptions::default(),
+        };
+
+        assert!(!prompt.ends_before(Scrolline(2)));
+        assert!(prompt.ends_before(Scrolline(3)));
     }
 }

@@ -1,6 +1,7 @@
 use crate::color;
-use crate::span::{Span, SpanTranslator, SpanTree};
-use crate::types::{BufferPos, ScrollPoint};
+use crate::render::RenderContext;
+use crate::span::{Span, SpanTranslator};
+use crate::types::BufferPos;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
@@ -144,14 +145,9 @@ impl PropertyTracker {
     /// This should be called at a point where the mapping from line
     /// to `ScrollPoint` is known, but before reporting the line cells
     /// and `BufferPos`.
-    pub(super) fn add_scrollpoint_spans_for_line(
-        &mut self,
-        spans: &SpanTree<ScrollPoint, RenderProperty>,
-        line_sp: ScrollPoint,
-        line: Line,
-        end_col: Column,
-    ) {
-        spans
+    pub(super) fn add_from_context(&mut self, ctx: &RenderContext, line: Line, end_col: Column) {
+        let line_sp = ctx.sp.clone();
+        ctx.spans()
             .range(&Span::new(line_sp.clone(), line_sp.clone() + end_col))
             .map(|(span, prop)| {
                 (
@@ -450,7 +446,12 @@ fn set_text_property(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Scrolline;
+    use crate::{
+        span::SpanTree,
+        types::{ScrollPoint, Scrolline},
+    };
+    use std::cell::OnceCell;
+    use std::rc::Rc;
 
     const DEFAULT_FG: Color = Color::Named(NamedColor::Foreground);
     const DEFAULT_BG: Color = Color::Named(NamedColor::Background);
@@ -1121,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_within_line() {
+    fn add_from_context_within_line() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1132,13 +1133,9 @@ mod tests {
             RenderProperty::Toggle(ToggleProperty::Prompt),
         );
         let cell = Cell::default();
+        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::bol(Scrolline(5)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(4));
@@ -1154,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_ignores_out_of_range() {
+    fn add_from_context_ignores_out_of_range() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1186,13 +1183,9 @@ mod tests {
             RenderProperty::Toggle(ToggleProperty::Prompt),
         );
         let cell = Cell::default();
+        let ctx = RenderContext::with_span(ScrollPoint::new(Scrolline(5), Column(2)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::new(Scrolline(5), Column(2)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
@@ -1203,7 +1196,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_empty_line() {
+    fn add_from_context_empty_line() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1213,20 +1206,16 @@ mod tests {
             ),
             RenderProperty::Toggle(ToggleProperty::Prompt),
         );
+        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::bol(Scrolline(5)),
-            Line(0),
-            Column(0),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(0));
         let spans = tracker.build();
 
         assert_spans_eq(default_spans(BufferPos(1)), spans);
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_trims_to_line_bounds() {
+    fn add_from_context_trims_to_line_bounds() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1244,13 +1233,9 @@ mod tests {
             RenderProperty::Toggle(ToggleProperty::Bold),
         );
         let cell = Cell::default();
+        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::bol(Scrolline(5)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
@@ -1270,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_open_span() {
+    fn add_from_context_open_span() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1278,13 +1263,9 @@ mod tests {
             RenderProperty::Toggle(ToggleProperty::Prompt),
         );
         let cell = Cell::default();
+        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::bol(Scrolline(5)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
@@ -1300,7 +1281,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_wrapped_line() {
+    fn add_from_context_wrapped_line() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1310,25 +1291,26 @@ mod tests {
             ),
             RenderProperty::Toggle(ToggleProperty::Prompt),
         );
+        let spans_cell = Rc::new(OnceCell::from(tree));
+        let ctx0 = RenderContext {
+            sp: ScrollPoint::new(Scrolline(5), Column(0)),
+            prompt: None,
+            spans: Rc::clone(&spans_cell),
+        };
+        let ctx1 = RenderContext {
+            sp: ScrollPoint::new(Scrolline(5), Column(3)),
+            prompt: None,
+            spans: spans_cell,
+        };
         let cell = Cell::default();
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::new(Scrolline(5), Column(0)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx0, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
         tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::new(Scrolline(5), Column(3)),
-            Line(1),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx1, Line(1), Column(3));
         tracker.report_cell(&cell, Point::new(Line(1), Column(0)), BufferPos(5));
         tracker.report_cell(&cell, Point::new(Line(1), Column(1)), BufferPos(6));
         tracker.report_cell(&cell, Point::new(Line(1), Column(2)), BufferPos(7));
@@ -1348,7 +1330,7 @@ mod tests {
     }
 
     #[test]
-    fn add_scrollpoint_spans_for_line_multiple_overlapping_spans() {
+    fn add_from_context_multiple_overlapping_spans() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let mut tree = SpanTree::new();
         tree.insert(
@@ -1366,13 +1348,9 @@ mod tests {
             RenderProperty::Fg(RED),
         );
         let cell = Cell::default();
+        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
 
-        tracker.add_scrollpoint_spans_for_line(
-            &tree,
-            ScrollPoint::bol(Scrolline(5)),
-            Line(0),
-            Column(3),
-        );
+        tracker.add_from_context(&ctx, Line(0), Column(3));
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
         tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));

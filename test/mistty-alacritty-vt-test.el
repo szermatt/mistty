@@ -1512,7 +1512,7 @@
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-process-bytes
        term
-       "$ for i in a b c\r\n\e[3Cecho\e[2C$i\r\n\e[3C" #'ignore)
+       "\e]133;A\a$ \e]133;B\afor i in a b c\r\n\e[3Cecho\e[2C$i\r\n\e[3C" #'ignore)
       (mistty-alacritty-vt-render term cursor 0)
       (should
        (equal
@@ -1543,12 +1543,12 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-process-bytes
      term
-     (concat "$ echo foo\e[10Cbar\r\n"
-             "\e[24G> right\e[1G$ echo foo\r\n"
-             "\e[23G> right\e[1G$ echo foo\r\n"
-             "\e[22G> right\e[1G$ echo foo\r\n"
-             "\e[21G> right\e[1G$ echo foo\r\n"
-             "\e[24G> right\e[1G") #'ignore)
+     (concat "\e]133;A\a$ \e]133;B\aecho foo\e[10Cbar\r\n"
+             "\e]133;A\a\e[24G> right\e[1G$ \e]133;B\aecho foo\r\n"
+             "\e]133;A\a\e[23G> right\e[1G$ \e]133;B\aecho foo\r\n"
+             "\e]133;A\a\e[22G> right\e[1G$ \e]133;B\aecho foo\r\n"
+             "\e]133;A\a\e[21G> right\e[1G$ \e]133;B\aecho foo\r\n"
+             "\e]133;A\a\e[24G> right\e[1G") #'ignore)
     (ert-with-test-buffer ()
         (mistty-alacritty-vt-render term cursor 0)
         (should

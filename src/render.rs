@@ -316,15 +316,8 @@ impl<'a> Render<'a> {
             } else {
                 last_written.unwrap_or(Column(0))
             };
-            let right_prompt_start = detect_right_prompt(row, last_written);
-            let indent_end = detect_indent(row, end_col, right_prompt_start);
-            if let Some(col) = right_prompt_start {
-                tracker.add_col_span(line, col, end_col, ToggleProperty::RightPrompt);
-            }
-            if let Some(col) = indent_end {
-                tracker.add_col_span(line, Column(0), col, ToggleProperty::Indent);
-            }
             if let Some(ctx) = &ctx {
+                detect_prompt_spans(&ctx, &mut tracker, line, row, last_written, end_col);
                 tracker.add_from_context(ctx, line, end_col);
             }
 
@@ -385,6 +378,43 @@ impl<'a> Render<'a> {
     }
 }
 
+/// Detect spans for the current prompt on the current line.
+///
+/// Detection complements the spans registered for the current prompt
+/// and available in [RenderContext::spans].
+fn detect_prompt_spans(
+    ctx: &RenderContext,
+    tracker: &mut PropertyTracker,
+    line: Line,
+    row: &Row<Cell>,
+    last_written: Option<Column>,
+    end_col: Column,
+) {
+    let Some(prompt) = ctx.prompt else {
+        // Nothing to detect outside of a prompt.
+        return;
+    };
+    let user_input = prompt.options.user_input_start.as_ref();
+
+    // Detect a right prompt on the right of user input
+    let right_prompt_start = if user_input.is_none_or(|sp| ctx.sp.line == sp.line) {
+        detect_right_prompt(row, last_written)
+    } else {
+        None
+    };
+    if let Some(col) = right_prompt_start {
+        tracker.add_col_span(line, col, end_col, ToggleProperty::RightPrompt);
+    }
+
+    // Detect indent on the lines below user input
+    if right_prompt_start.is_none()
+        && user_input.is_none_or(|sp| ctx.sp.line > sp.line)
+        && let Some(end) = detect_indent(row, end_col)
+    {
+        tracker.add_col_span(line, Column(0), end, ToggleProperty::Indent);
+    }
+}
+
 /// Return the column of the last cell that isn't clear.
 fn last_written_cell(row: &Row<Cell>) -> Option<Column> {
     for (col, cell) in row.iter().rev() {
@@ -399,14 +429,7 @@ fn last_written_cell(row: &Row<Cell>) -> Option<Column> {
 /// Detect clear regions at the start of a line.
 ///
 /// If a clear region is found, return its end position.
-fn detect_indent(
-    row: &Row<Cell>,
-    end_col: Column,
-    right_prompt_start: Option<Column>,
-) -> Option<Column> {
-    if right_prompt_start.is_some() {
-        return None;
-    }
+fn detect_indent(row: &Row<Cell>, end_col: Column) -> Option<Column> {
     for (col, cell) in row.iter_to(end_col) {
         if !cell.is_clear() {
             if col.0 > 0 {

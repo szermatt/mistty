@@ -119,7 +119,14 @@ uses these regexps to identify sections of texts it should ignore
 when editing.
 
 Note that bash \"> \" is not a continuation prompt, with this
-definition, because it doesn't allow editing what's above."
+definition, because it doesn't allow editing what's above. It is a
+secondary prompt.
+
+Instead of adding an entry to this customization option, please consider
+configuring the application to mark continuation prompts with the
+relevant OSC 133 commands, that is \"\\e]133;A;k=c\\a\" before the
+prompt and \"\\e]133;B\\a\" after the prompt. See the OSC 133 section in
+the MisTTY manual."
   :group 'mistty-editing
   :type '(list regexp))
 

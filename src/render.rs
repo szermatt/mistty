@@ -48,7 +48,7 @@ fn write_scrollback<'a>(
     for (ctx, line, row) in iter {
         if let Some(right_col) = last_written_cell(row) {
             let end_col = right_col + 1;
-            tracker.add_from_context(&ctx, line, end_col);
+            detect_prompt_spans(&ctx, &mut tracker, line, row, end_col);
             for (col, cell) in row.iter_to(end_col) {
                 tracker.report_cell(cell, Point::new(line, col), pos);
                 pos += cell.append_content(&mut as_string);
@@ -317,8 +317,7 @@ impl<'a> Render<'a> {
                 last_written.unwrap_or(Column(0))
             };
             if let Some(ctx) = &ctx {
-                detect_prompt_spans(&ctx, &mut tracker, line, row, last_written, end_col);
-                tracker.add_from_context(ctx, line, end_col);
+                detect_prompt_spans(&ctx, &mut tracker, line, row, end_col);
             }
 
             let mut wide_chars = 0;
@@ -387,9 +386,10 @@ fn detect_prompt_spans(
     tracker: &mut PropertyTracker,
     line: Line,
     row: &Row<Cell>,
-    last_written: Option<Column>,
     end_col: Column,
 ) {
+    tracker.add_from_context(&ctx, line, end_col);
+
     let Some(prompt) = ctx.prompt else {
         // Nothing to detect outside of a prompt.
         return;
@@ -398,7 +398,7 @@ fn detect_prompt_spans(
 
     // Detect a right prompt on the right of user input
     let right_prompt_start = if user_input.is_none_or(|sp| ctx.sp.line == sp.line) {
-        detect_right_prompt(row, last_written)
+        detect_right_prompt(row)
     } else {
         None
     };
@@ -446,12 +446,13 @@ fn detect_indent(row: &Row<Cell>, end_col: Column) -> Option<Column> {
 /// Detect a right prompt.
 ///
 /// If a right prompt is found, return its start position.
-fn detect_right_prompt(row: &Row<Cell>, last_written: Option<Column>) -> Option<Column> {
-    match last_written {
+fn detect_right_prompt(row: &Row<Cell>) -> Option<Column> {
+    match last_written_cell(row) {
         None => None,
         Some(last_written) => {
-            if (last_written.0 + 2) >= row.len() {
-                for (col, cell) in row.iter_to(last_written).rev() {
+            let end_col = last_written + 1;
+            if (end_col + 2) >= row.len() {
+                for (col, cell) in row.iter_to(end_col).rev() {
                     if cell.is_clear() {
                         let empty = col;
                         for (col, cell) in row.iter_to(empty).rev() {

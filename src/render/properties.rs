@@ -1,5 +1,4 @@
 use crate::color;
-use crate::render::RenderContext;
 use crate::span::{Span, SpanTranslator};
 use crate::types::BufferPos;
 use alacritty_terminal::index::{Column, Line, Point};
@@ -35,6 +34,7 @@ emacs::use_symbols! {
     category_prompt => "mistty--category-prompt"
     category_right_prompt => "mistty--category-right-prompt"
     category_right_prompt_start => "mistty--category-right-prompt-start"
+    category_continue_prompt => "mistty--category-continue-prompt"
 }
 
 /// Cell or text properties.
@@ -75,8 +75,11 @@ pub(super) enum ToggleProperty {
     /// Main Prompt, not including the header of multi-line prompts.
     Prompt,
 
-    /// Suspected right prompt, including skipped spaces before it.
+    /// Detected or declared right prompt, including skipped spaces before it.
     RightPrompt,
+
+    /// Declared continue prompt (a.k.a. secondary prompt or continuation prompt).
+    ContinuePrompt,
 }
 
 impl ToggleProperty {
@@ -103,8 +106,8 @@ impl ToggleProperty {
             ToggleProperty::Italic => Some(flags.intersects(Flags::ITALIC)),
             ToggleProperty::Underline => Some(flags.intersects(Flags::UNDERLINE)),
 
-            // Special properties not mapped to a flag.
-            ToggleProperty::Indent | ToggleProperty::RightPrompt | ToggleProperty::Prompt => None,
+            // Other properties are not mapped to a flag.
+            _ => None,
         }
     }
 }
@@ -139,36 +142,16 @@ impl PropertyTracker {
         }
     }
 
-    /// Register properties mapped to absolute spans that correspond
-    /// to the current line.
-    ///
-    /// This should be called at a point where the mapping from line
-    /// to `ScrollPoint` is known, but before reporting the line cells
-    /// and `BufferPos`.
-    pub(super) fn add_from_context(&mut self, ctx: &RenderContext, line: Line, end_col: Column) {
-        let line_sp = ctx.sp.clone();
-        ctx.spans()
-            .range(&Span::new(line_sp.clone(), line_sp.clone() + end_col))
-            .map(|(span, prop)| {
-                (
-                    span.map(|sp| Point::new(line, sp.col - line_sp.col)),
-                    prop.clone(),
-                )
-            })
-            .for_each(|(span, prop)| self.by_point.add(span, prop));
-    }
-
     /// Add a toggle property spanning the given column range on a single line.
     pub(super) fn add_col_span(
         &mut self,
         line: Line,
-        start: Column,
-        end: Column,
+        span: Span<Column>,
         property: ToggleProperty,
     ) {
-        if start < end {
+        if !span.is_empty() {
             self.by_point.add(
-                Span::new(Point::new(line, start), Point::new(line, end)),
+                span.map(|c| Point::new(line, *c)),
                 RenderProperty::Toggle(property),
             );
         }
@@ -208,7 +191,7 @@ impl PropertyTracker {
         if bg != self.bg.0 {
             if self.bg.1 < pos {
                 self.by_pos
-                    .push((Span::new(self.bg.1, pos), RenderProperty::Bg(self.bg.0)));
+                    .push((Span::closed(self.bg.1, pos), RenderProperty::Bg(self.bg.0)));
             }
             self.bg = (bg, pos);
         }
@@ -219,7 +202,7 @@ impl PropertyTracker {
         if fg != self.fg.0 {
             if self.fg.1 < pos {
                 self.by_pos
-                    .push((Span::new(self.fg.1, pos), RenderProperty::Fg(self.fg.0)));
+                    .push((Span::closed(self.fg.1, pos), RenderProperty::Fg(self.fg.0)));
             }
             self.fg = (fg, pos);
         }
@@ -277,7 +260,7 @@ impl PropertyTracker {
     /// This function ignores empty spans.
     fn add_pos_span(&mut self, start: BufferPos, end: BufferPos, prop: RenderProperty) {
         if start < end {
-            self.by_pos.push((Span::new(start, end), prop));
+            self.by_pos.push((Span::closed(start, end), prop));
         }
     }
 
@@ -426,6 +409,12 @@ fn set_text_property(
                 (start, end, category_sym, category_prompt),
             )?;
         }
+        RenderProperty::Toggle(ToggleProperty::ContinuePrompt) => {
+            env.call(
+                put_text_property,
+                (start, end, category_sym, category_continue_prompt),
+            )?;
+        }
         RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
             env.call(
                 put_text_property,
@@ -446,12 +435,6 @@ fn set_text_property(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        span::SpanTree,
-        types::{ScrollPoint, Scrolline},
-    };
-    use std::cell::OnceCell;
-    use std::rc::Rc;
 
     const DEFAULT_FG: Color = Color::Named(NamedColor::Foreground);
     const DEFAULT_BG: Color = Color::Named(NamedColor::Background);
@@ -526,11 +509,11 @@ mod tests {
         assert_spans_eq(
             vec![
                 (
-                    Span::new(BufferPos(1), BufferPos(5)),
+                    Span::closed(BufferPos(1), BufferPos(5)),
                     RenderProperty::Fg(DEFAULT_FG),
                 ),
                 (
-                    Span::new(BufferPos(5), BufferPos(10)),
+                    Span::closed(BufferPos(5), BufferPos(10)),
                     RenderProperty::Fg(RED),
                 ),
                 (Span::open(BufferPos(10)), RenderProperty::Fg(BLUE)),
@@ -551,7 +534,7 @@ mod tests {
         assert_spans_eq(
             vec![
                 (
-                    Span::new(BufferPos(1), BufferPos(5)),
+                    Span::closed(BufferPos(1), BufferPos(5)),
                     RenderProperty::Fg(DEFAULT_FG),
                 ),
                 (Span::open(BufferPos(5)), RenderProperty::Fg(RED)),
@@ -572,7 +555,7 @@ mod tests {
         assert_spans_eq(
             vec![
                 (
-                    Span::new(BufferPos(1), BufferPos(5)),
+                    Span::closed(BufferPos(1), BufferPos(5)),
                     RenderProperty::Fg(DEFAULT_FG),
                 ),
                 (Span::open(BufferPos(5)), RenderProperty::Fg(BLUE)),
@@ -610,11 +593,11 @@ mod tests {
             vec![
                 (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(3)),
+                    Span::closed(BufferPos(1), BufferPos(3)),
                     RenderProperty::Bg(DEFAULT_BG),
                 ),
                 (
-                    Span::new(BufferPos(3), BufferPos(7)),
+                    Span::closed(BufferPos(3), BufferPos(7)),
                     RenderProperty::Bg(GREEN),
                 ),
                 (Span::open(BufferPos(7)), RenderProperty::Bg(YELLOW)),
@@ -635,7 +618,7 @@ mod tests {
             vec![
                 (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(3)),
+                    Span::closed(BufferPos(1), BufferPos(3)),
                     RenderProperty::Bg(DEFAULT_BG),
                 ),
                 (Span::open(BufferPos(3)), RenderProperty::Bg(GREEN)),
@@ -656,7 +639,7 @@ mod tests {
             vec![
                 (Span::open(BufferPos(1)), RenderProperty::Fg(DEFAULT_FG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(3)),
+                    Span::closed(BufferPos(1), BufferPos(3)),
                     RenderProperty::Bg(DEFAULT_BG),
                 ),
                 (Span::open(BufferPos(3)), RenderProperty::Bg(YELLOW)),
@@ -689,7 +672,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(5), BufferPos(10)),
+            Span::closed(BufferPos(5), BufferPos(10)),
             RenderProperty::Link(url),
         ));
         assert_spans_eq(expected, spans);
@@ -707,7 +690,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(5), BufferPos(10)),
+            Span::closed(BufferPos(5), BufferPos(10)),
             RenderProperty::Link(url),
         ));
         assert_spans_eq(expected, spans);
@@ -725,7 +708,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(5), BufferPos(8)),
+            Span::closed(BufferPos(5), BufferPos(8)),
             RenderProperty::Link(url1),
         ));
         expected.push((Span::open(BufferPos(8)), RenderProperty::Link(url2)));
@@ -782,7 +765,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(4), BufferPos(9)),
+            Span::closed(BufferPos(4), BufferPos(9)),
             RenderProperty::Toggle(ToggleProperty::Bold),
         ));
         assert_spans_eq(expected, spans);
@@ -801,7 +784,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(4), BufferPos(9)),
+            Span::closed(BufferPos(4), BufferPos(9)),
             RenderProperty::Toggle(ToggleProperty::Bold),
         ));
         assert_spans_eq(expected, spans);
@@ -819,11 +802,11 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(2), BufferPos(5)),
+            Span::closed(BufferPos(2), BufferPos(5)),
             RenderProperty::Toggle(ToggleProperty::Italic),
         ));
         expected.push((
-            Span::new(BufferPos(8), BufferPos(10)),
+            Span::closed(BufferPos(8), BufferPos(10)),
             RenderProperty::Toggle(ToggleProperty::Italic),
         ));
         assert_spans_eq(expected, spans);
@@ -840,7 +823,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(2), BufferPos(8)),
+            Span::closed(BufferPos(2), BufferPos(8)),
             RenderProperty::Toggle(ToggleProperty::Bold),
         ));
         expected.push((
@@ -870,7 +853,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(3), BufferPos(4)),
+            Span::closed(BufferPos(3), BufferPos(4)),
             RenderProperty::AlignTo(Column(5)),
         ));
         assert_spans_eq(expected, spans);
@@ -885,7 +868,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(10), BufferPos(11)),
+            Span::closed(BufferPos(10), BufferPos(11)),
             RenderProperty::Wrapline,
         ));
         assert_spans_eq(expected, spans);
@@ -895,7 +878,11 @@ mod tests {
     fn add_col_span() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let cell = Cell::default();
-        tracker.add_col_span(Line(0), Column(0), Column(2), ToggleProperty::Indent);
+        tracker.add_col_span(
+            Line(0),
+            Span::closed(Column(0), Column(2)),
+            ToggleProperty::Indent,
+        );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(3));
@@ -904,7 +891,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(1), BufferPos(4)),
+            Span::closed(BufferPos(1), BufferPos(4)),
             RenderProperty::Toggle(ToggleProperty::Indent),
         ));
         assert_spans_eq(expected, spans);
@@ -914,7 +901,11 @@ mod tests {
     fn add_col_span_translated_using_report_line_end() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let cell = Cell::default();
-        tracker.add_col_span(Line(0), Column(1), Column(3), ToggleProperty::RightPrompt);
+        tracker.add_col_span(
+            Line(0),
+            Span::closed(Column(1), Column(3)),
+            ToggleProperty::RightPrompt,
+        );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
@@ -924,7 +915,7 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(2), BufferPos(4)),
+            Span::closed(BufferPos(2), BufferPos(4)),
             RenderProperty::Toggle(ToggleProperty::RightPrompt),
         ));
         assert_spans_eq(expected, spans);
@@ -934,8 +925,16 @@ mod tests {
     fn add_col_span_multiple_lines() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let cell = Cell::default();
-        tracker.add_col_span(Line(0), Column(0), Column(2), ToggleProperty::Indent);
-        tracker.add_col_span(Line(1), Column(1), Column(3), ToggleProperty::RightPrompt);
+        tracker.add_col_span(
+            Line(0),
+            Span::closed(Column(0), Column(2)),
+            ToggleProperty::Indent,
+        );
+        tracker.add_col_span(
+            Line(1),
+            Span::closed(Column(1), Column(3)),
+            ToggleProperty::RightPrompt,
+        );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
@@ -948,11 +947,11 @@ mod tests {
 
         let mut expected = default_spans(BufferPos(1));
         expected.push((
-            Span::new(BufferPos(1), BufferPos(3)),
+            Span::closed(BufferPos(1), BufferPos(3)),
             RenderProperty::Toggle(ToggleProperty::Indent),
         ));
         expected.push((
-            Span::new(BufferPos(5), BufferPos(7)),
+            Span::closed(BufferPos(5), BufferPos(7)),
             RenderProperty::Toggle(ToggleProperty::RightPrompt),
         ));
         assert_spans_eq(expected, spans);
@@ -962,7 +961,11 @@ mod tests {
     fn add_col_span_collapsing_to_empty_span_is_skipped() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
         let cell = Cell::default();
-        tracker.add_col_span(Line(0), Column(0), Column(1), ToggleProperty::Indent);
+        tracker.add_col_span(
+            Line(0),
+            Span::closed(Column(0), Column(1)),
+            ToggleProperty::Indent,
+        );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
         tracker.report_line_end(None, Point::new(Line(0), Column(1)), BufferPos(1));
@@ -975,7 +978,11 @@ mod tests {
     #[should_panic(expected = "Untranslatable")]
     fn add_col_span_untranslatable_panics() {
         let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        tracker.add_col_span(Line(0), Column(0), Column(3), ToggleProperty::Indent);
+        tracker.add_col_span(
+            Line(0),
+            Span::closed(Column(0), Column(3)),
+            ToggleProperty::Indent,
+        );
 
         tracker.build();
     }
@@ -998,33 +1005,33 @@ mod tests {
         assert_spans_eq(
             vec![
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Fg(RED),
                 ),
                 (Span::open(BufferPos(2)), RenderProperty::Fg(DEFAULT_FG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Bg(BLUE),
                 ),
                 (Span::open(BufferPos(2)), RenderProperty::Bg(DEFAULT_BG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Link(url),
                 ),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Toggle(ToggleProperty::Bold),
                 ),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Toggle(ToggleProperty::Italic),
                 ),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Toggle(ToggleProperty::Underline),
                 ),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Toggle(ToggleProperty::Inverse),
                 ),
             ],
@@ -1064,13 +1071,13 @@ mod tests {
         assert_spans_eq(
             vec![
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Fg(RED),
                 ),
                 (Span::open(BufferPos(2)), RenderProperty::Fg(DEFAULT_FG)),
                 (Span::open(BufferPos(1)), RenderProperty::Bg(DEFAULT_BG)),
                 (
-                    Span::new(BufferPos(1), BufferPos(2)),
+                    Span::closed(BufferPos(1), BufferPos(2)),
                     RenderProperty::Toggle(ToggleProperty::Bold),
                 ),
             ],
@@ -1119,253 +1126,5 @@ mod tests {
         let spans = tracker.build();
 
         assert_spans_eq(default_spans(BufferPos(1)), spans);
-    }
-
-    #[test]
-    fn add_from_context_within_line() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(0)),
-                ScrollPoint::new(Scrolline(5), Column(2)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        let cell = Cell::default();
-        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(4));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(5));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::new(BufferPos(1), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        assert_spans_eq(expected, spans);
-    }
-
-    #[test]
-    fn add_from_context_ignores_out_of_range() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(4), Column(0)),
-                ScrollPoint::new(Scrolline(4), Column(3)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(0)),
-                ScrollPoint::new(Scrolline(5), Column(2)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Indent),
-        );
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(5)),
-                ScrollPoint::new(Scrolline(5), Column(8)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::RightPrompt),
-        );
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(6), Column(0)),
-                ScrollPoint::new(Scrolline(6), Column(3)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        let cell = Cell::default();
-        let ctx = RenderContext::with_span(ScrollPoint::new(Scrolline(5), Column(2)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
-        let spans = tracker.build();
-
-        assert_spans_eq(default_spans(BufferPos(1)), spans);
-    }
-
-    #[test]
-    fn add_from_context_empty_line() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(0)),
-                ScrollPoint::new(Scrolline(5), Column(3)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(0));
-        let spans = tracker.build();
-
-        assert_spans_eq(default_spans(BufferPos(1)), spans);
-    }
-
-    #[test]
-    fn add_from_context_trims_to_line_bounds() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(4), Column(2)),
-                ScrollPoint::new(Scrolline(5), Column(2)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(1)),
-                ScrollPoint::new(Scrolline(6), Column(0)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Bold),
-        );
-        let cell = Cell::default();
-        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::new(BufferPos(1), BufferPos(3)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        expected.push((
-            Span::new(BufferPos(2), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Bold),
-        ));
-        assert_spans_eq(expected, spans);
-    }
-
-    #[test]
-    fn add_from_context_open_span() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::open(ScrollPoint::new(Scrolline(5), Column(1))),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        let cell = Cell::default();
-        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::new(BufferPos(2), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        assert_spans_eq(expected, spans);
-    }
-
-    #[test]
-    fn add_from_context_wrapped_line() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(1)),
-                ScrollPoint::new(Scrolline(5), Column(5)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        let spans_cell = Rc::new(OnceCell::from(tree));
-        let ctx0 = RenderContext {
-            sp: ScrollPoint::new(Scrolline(5), Column(0)),
-            prompt: None,
-            spans: Rc::clone(&spans_cell),
-        };
-        let ctx1 = RenderContext {
-            sp: ScrollPoint::new(Scrolline(5), Column(3)),
-            prompt: None,
-            spans: spans_cell,
-        };
-        let cell = Cell::default();
-
-        tracker.add_from_context(&ctx0, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
-
-        tracker.add_from_context(&ctx1, Line(1), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(1), Column(0)), BufferPos(5));
-        tracker.report_cell(&cell, Point::new(Line(1), Column(1)), BufferPos(6));
-        tracker.report_cell(&cell, Point::new(Line(1), Column(2)), BufferPos(7));
-        tracker.report_line_end(None, Point::new(Line(1), Column(3)), BufferPos(8));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::new(BufferPos(2), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        expected.push((
-            Span::new(BufferPos(5), BufferPos(7)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        assert_spans_eq(expected, spans);
-    }
-
-    #[test]
-    fn add_from_context_multiple_overlapping_spans() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
-        let mut tree = SpanTree::new();
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(0)),
-                ScrollPoint::new(Scrolline(5), Column(3)),
-            ),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        );
-        tree.insert(
-            Span::new(
-                ScrollPoint::new(Scrolline(5), Column(1)),
-                ScrollPoint::new(Scrolline(5), Column(2)),
-            ),
-            RenderProperty::Fg(RED),
-        );
-        let cell = Cell::default();
-        let ctx = RenderContext::with_span(ScrollPoint::bol(Scrolline(5)), tree);
-
-        tracker.add_from_context(&ctx, Line(0), Column(3));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(1)), BufferPos(2));
-        tracker.report_cell(&cell, Point::new(Line(0), Column(2)), BufferPos(3));
-        tracker.report_line_end(None, Point::new(Line(0), Column(3)), BufferPos(4));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::new(BufferPos(1), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Prompt),
-        ));
-        expected.push((
-            Span::new(BufferPos(2), BufferPos(3)),
-            RenderProperty::Fg(RED),
-        ));
-        assert_spans_eq(expected, spans);
     }
 }

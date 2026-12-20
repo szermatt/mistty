@@ -1219,22 +1219,6 @@ of the terminal, usually `mistty-alacritty-columns'."
 
           pos)))))
 
-(defun mistty--detect-continue-prompt (bol)
-  "Detect continue prompt and return its right position or nil.
-
-BOL define the start of the region to look in."
-  (catch 'mistty-return
-    (save-excursion
-      (goto-char bol)
-      (dolist (prompt mistty-multi-line-continue-prompts)
-        (when (looking-at prompt)
-          (let ((end (match-end 0)))
-            (when (> end bol)
-              (add-text-properties
-               bol end
-               '(mistty-skip continue-prompt yank-handler (nil "" nil nil)))
-              (throw 'mistty-return end))))))))
-
 (defun mistty--detect-indent (bol eol)
   "Detect line indentation and return its right position or nil.
 

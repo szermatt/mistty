@@ -1,12 +1,11 @@
-use std::collections::VecDeque;
-
-use crate::parser::osc133::{ClickLine, NewPromptOptions};
+use crate::parser::osc133::{ClickLine, NewPromptOptions, PromptKind};
 use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::changes::{ChangeCollector, VTermChange};
 use crate::vterm::screen::Screen;
-use alacritty_terminal::index::Point;
+use alacritty_terminal::index::{Column, Point};
 use alacritty_terminal::term::TermMode;
 use emacs::{IntoLisp, Result, Value};
+use std::collections::VecDeque;
 
 emacs::use_functions! {
     append_fn => "append"
@@ -202,6 +201,42 @@ pub(crate) struct Prompt {
     pub(crate) end: Option<Scrolline>,
     pub(crate) source: PromptSource,
     pub(crate) options: PromptOptions,
+    pub(crate) right: Option<ScrollPoint>,
+    pub(crate) continue_prompts: Vec<ContinuePrompt>,
+
+    /// What prompt the next `user_input_start` call applies to.
+    open_prompt: Option<PromptKind>,
+}
+
+impl Prompt {
+    pub(crate) fn new(source: PromptSource, start: Scrolline) -> Self {
+        Prompt {
+            source,
+            start,
+            end: None,
+            options: PromptOptions::default(),
+            right: None,
+            continue_prompts: vec![],
+            open_prompt: Some(PromptKind::Initial),
+        }
+    }
+}
+
+/// Continue prompts, a.k.a. secondary prompts and continuation
+/// prompts.
+#[derive(PartialEq, Eq, Debug)]
+pub(crate) struct ContinuePrompt {
+    /// Line at which the prompt was declared.
+    pub(crate) line: Scrolline,
+
+    /// The column at which the prompt, ends, if known.
+    pub(crate) end: Option<Column>,
+}
+
+impl ContinuePrompt {
+    fn at_line(line: Scrolline) -> Self {
+        ContinuePrompt { line, end: None }
+    }
 }
 
 impl Prompt {
@@ -303,7 +338,8 @@ impl PromptTracker {
             return None;
         }
 
-        self.set_current(PromptSource::Regexp, start);
+        self.stack
+            .push_back(Prompt::new(PromptSource::Regexp, start));
 
         Some(start)
     }
@@ -427,69 +463,148 @@ impl PromptTracker {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
             return None;
         }
-        let start = screen.scrolline_at_cursor();
-        let watch_target = self.report_prompt(PromptSource::Osc133, start, changes);
-        if options.click_events {
-            self.update(
-                PromptOptions {
-                    movement_type: Some(MovementType::Click),
-                    ..PromptOptions::default()
-                },
-                changes,
-            );
-        } else if options.special_key {
-            self.update(
-                PromptOptions {
-                    movement_type: Some(MovementType::Multiline),
-                    right_key: Some("\x1b[1u".to_string()),
-                    left_key: Some("\x1b[1;1u".to_string()),
-                    ..PromptOptions::default()
-                },
-                changes,
-            );
-        } else if let Some(cl) = options.cl {
-            match cl {
-                ClickLine::Line => self.update(
-                    PromptOptions {
-                        movement_type: Some(MovementType::Line),
-                        ..PromptOptions::default()
-                    },
-                    changes,
-                ),
-                ClickLine::Multiline => self.update(
-                    PromptOptions {
-                        movement_type: Some(MovementType::Multiline),
-                        ..PromptOptions::default()
-                    },
-                    changes,
-                ),
-                ClickLine::Vertical => self.update(
-                    PromptOptions {
-                        movement_type: Some(MovementType::Vertical),
-                        ..PromptOptions::default()
-                    },
-                    changes,
-                ),
+        let cursor = screen.cursor_scrollpoint();
+        let kind = options.kind.unwrap_or(PromptKind::Initial);
+        match kind {
+            PromptKind::Initial => {
+                let watch_target = self.report_prompt(PromptSource::Osc133, cursor.line, changes);
+
+                if options.click_events {
+                    self.update(
+                        PromptOptions {
+                            movement_type: Some(MovementType::Click),
+                            ..PromptOptions::default()
+                        },
+                        changes,
+                    );
+                } else if options.special_key {
+                    self.update(
+                        PromptOptions {
+                            movement_type: Some(MovementType::Multiline),
+                            right_key: Some("\x1b[1u".to_string()),
+                            left_key: Some("\x1b[1;1u".to_string()),
+                            ..PromptOptions::default()
+                        },
+                        changes,
+                    );
+                } else if let Some(cl) = options.cl {
+                    match cl {
+                        ClickLine::Line => self.update(
+                            PromptOptions {
+                                movement_type: Some(MovementType::Line),
+                                ..PromptOptions::default()
+                            },
+                            changes,
+                        ),
+                        ClickLine::Multiline => self.update(
+                            PromptOptions {
+                                movement_type: Some(MovementType::Multiline),
+                                ..PromptOptions::default()
+                            },
+                            changes,
+                        ),
+                        ClickLine::Vertical => self.update(
+                            PromptOptions {
+                                movement_type: Some(MovementType::Vertical),
+                                ..PromptOptions::default()
+                            },
+                            changes,
+                        ),
+                    }
+                }
+
+                watch_target
+            }
+            PromptKind::Secondary | PromptKind::Continuation => {
+                if let Some(current) = self.stack.back_mut()
+                    && current.is_active()
+                {
+                    current
+                        .continue_prompts
+                        .push(ContinuePrompt::at_line(cursor.line));
+                    current.open_prompt = Some(kind);
+                }
+
+                None
+            }
+            PromptKind::Right => {
+                if let Some(current) = self.stack.back_mut()
+                    && current.is_active()
+                {
+                    current.right = Some(cursor);
+                    current.open_prompt = Some(kind);
+                }
+
+                None
             }
         }
+    }
 
-        watch_target
+    pub(super) fn mark_prompt_start(&mut self, screen: &Screen, kind: Option<PromptKind>) {
+        if screen.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let Some(current) = self.stack.back_mut() else {
+            return;
+        };
+        if !current.is_active() {
+            return;
+        }
+        let kind = kind.unwrap_or(PromptKind::Initial);
+        current.open_prompt = Some(kind);
+
+        match kind {
+            PromptKind::Initial => {}
+
+            PromptKind::Secondary | PromptKind::Continuation => {
+                current
+                    .continue_prompts
+                    .push(ContinuePrompt::at_line(screen.scrolline_at_cursor()));
+            }
+
+            PromptKind::Right => {
+                current.right = Some(screen.cursor_scrollpoint());
+            }
+        }
     }
 
     /// Handle OSC 133 B.
+    ///
+    /// Applies to the last prompt opened with A, N or P.
     pub(super) fn user_input_start(&mut self, screen: &Screen, changes: &mut ChangeCollector) {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
-        if self.has_active() {
-            let pos = screen.cursor_scrollpoint();
-            self.update(
-                PromptOptions {
-                    user_input_start: Some(pos),
-                    ..PromptOptions::default()
-                },
-                changes,
-            );
+        let Some(current) = self.stack.back_mut() else {
+            return;
+        };
+        if !current.is_active() {
+            return;
+        }
+        let Some(open_prompt) = current.open_prompt.take() else {
+            return;
+        };
+        match open_prompt {
+            PromptKind::Initial => {
+                self.update(
+                    PromptOptions {
+                        user_input_start: Some(screen.cursor_scrollpoint()),
+                        ..PromptOptions::default()
+                    },
+                    changes,
+                );
+            }
+            PromptKind::Secondary | PromptKind::Continuation => {
+                if let Some(prompt) = current.continue_prompts.last_mut() {
+                    let cursor = screen.cursor_scrollpoint();
+                    if prompt.line == cursor.line {
+                        prompt.end = Some(cursor.col);
+                    }
+                }
+            }
+            PromptKind::Right => {
+                // Right prompts always end at EOL.
+            }
         }
     }
 
@@ -568,7 +683,7 @@ impl PromptTracker {
         match self.stack.back_mut().filter(|p| !p.is_ended()) {
             None => {
                 // Create new
-                self.set_current(source, start);
+                self.stack.push_back(Prompt::new(source, start));
                 changes.record(VTermChange::Prompt(PromptChange::Start(source, start)));
                 Some(start)
             }
@@ -586,21 +701,12 @@ impl PromptTracker {
                 current.end = Some(start);
                 changes.record(VTermChange::Prompt(PromptChange::End(start)));
 
-                self.set_current(source, start);
+                self.stack.push_back(Prompt::new(source, start));
                 changes.record(VTermChange::Prompt(PromptChange::Start(source, start)));
                 Some(start)
             }
             _ => None, // Ignore
         }
-    }
-
-    fn set_current(&mut self, source: PromptSource, start: Scrolline) {
-        self.stack.push_back(Prompt {
-            source,
-            start,
-            end: None,
-            options: PromptOptions::default(),
-        });
     }
 
     fn update(&mut self, options: PromptOptions, changes: &mut ChangeCollector) {
@@ -1889,12 +1995,8 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_ended_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(2),
-            end: Some(Scrolline(5)),
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        prompt.end = Some(Scrolline(5));
 
         assert!(!prompt.contains(Scrolline(1)));
         assert!(prompt.contains(Scrolline(2)));
@@ -1904,12 +2006,8 @@ mod tests {
 
     #[test]
     fn prompt_ends_for_ended_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(2),
-            end: Some(Scrolline(5)),
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        prompt.end = Some(Scrolline(5));
 
         assert!(!prompt.ends_before(Scrolline(4)));
         assert!(prompt.ends_before(Scrolline(5)));
@@ -1918,12 +2016,7 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_active_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(2),
-            end: None,
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
 
         assert!(!prompt.contains(Scrolline(1)));
         assert!(prompt.contains(Scrolline(2)));
@@ -1932,12 +2025,7 @@ mod tests {
 
     #[test]
     fn prompt_ends_before_for_active_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(2),
-            end: None,
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
 
         assert!(!prompt.ends_before(Scrolline(0)));
         assert!(!prompt.ends_before(Scrolline(100)));
@@ -1945,12 +2033,8 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_empty_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(3),
-            end: Some(Scrolline(3)),
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(3));
+        prompt.end = Some(Scrolline(3));
 
         assert!(!prompt.contains(Scrolline(2)));
         assert!(!prompt.contains(Scrolline(3)));
@@ -1959,12 +2043,8 @@ mod tests {
 
     #[test]
     fn prompt_ends_before_for_empty_prompt() {
-        let prompt = Prompt {
-            start: Scrolline(3),
-            end: Some(Scrolline(3)),
-            source: PromptSource::Osc133,
-            options: PromptOptions::default(),
-        };
+        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(3));
+        prompt.end = Some(Scrolline(3));
 
         assert!(!prompt.ends_before(Scrolline(2)));
         assert!(prompt.ends_before(Scrolline(3)));

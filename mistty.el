@@ -774,6 +774,11 @@ This map is active whenever the current buffer is in MisTTY mode."
                front-sticky (field inhibit-line-move-field-capture)
                rear-nonsticky t))
 
+;; Text property category for continue prompts (secondary or
+;; continuation prompts).
+(setplist 'mistty--category-continue-prompt
+          '(mistty-skip continue-prompt yank-handler (nil "" nil nil)))
+
 ;; Text property category for right prompts.
 ;;
 ;; The first character of the right prompt is marked with -start and
@@ -1891,6 +1896,22 @@ PROMPT starts at PROMPT-START, a position in the current buffer."
                 (mistty--detect-continue-prompt bol))
       (cl-incf scrolline)
       (setq bol (mistty--bol bol 2)))))
+
+(defun mistty--detect-continue-prompt (bol)
+  "Detect continue prompt and return its right position or nil.
+
+BOL define the start of the region to look in."
+  (catch 'mistty-return
+    (save-excursion
+      (goto-char bol)
+      (dolist (prompt mistty-multi-line-continue-prompts)
+        (when (looking-at prompt)
+          (let ((end (match-end 0)))
+            (when (> end bol)
+              (add-text-properties
+               bol end
+               '(category mistty--category-continue-prompt))
+              (throw 'mistty-return end))))))))
 
 (defun mistty--self-insert-line-echoed-p (self-insert-line)
   "Return non-nil if SELF-INSERT-LINE has been echoed back at point."

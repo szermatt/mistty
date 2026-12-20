@@ -1583,6 +1583,250 @@
            :trim nil :start (mistty--bol (point-max) 0)
            :show-property '(mistty-skip indent)))))))
 
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-after-blanks
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    ;; Place > right far enough from the right edge so heuristic detection
+    ;; does not trigger, ensuring OSC 133 P is what marks it.
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a$ \e]133;B\aecho foo\e[18G\e]133;P;k=r\a> right\e]133;B\a"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "$ echo foo[       > right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-no-blank
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a$ \e]133;B\aecho foo\e]133;P;k=r\a> right\e]133;B\a"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "$ echo foo[> right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-only-blank
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a\e[18G\e]133;P;k=r\a> right\e[1G"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "[                 > right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt))))
+      ;; Should not have an indent, because right-prompt takes precedence.
+      (should
+       (equal
+        "                 > right\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip indent)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-before-left-prompt
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a\e[18G\e]133;P;k=r\a> right\e]133;B\a\e[1G\e]133;P;k=i\a$ \e]133;B\aecho foo"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "$ echo foo[       > right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-after-literal-spaces
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a$ \e]133;B\aecho foo  \e[18G\e]133;P;k=r\a> right"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "$ echo foo  [     > right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-before-blanks
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a$ \e]133;B\aecho foo\e]133;P;k=r\a\e[18G> right"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "$ echo foo[       > right]\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-right-prompt-osc133-p-multiline
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     "\e]133;A\a~/dir\e[18G\e]133;P;k=r\a(main)\r\n$ \e]133;B\aecho foo"
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        "~/dir[            (main)]\n$ echo foo\n"
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip right-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-secondary
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     (concat "\e]133;A\a$ \e]133;B\afor i in a b c\r\n"
+             "\e]133;A;k=s\a> \e]133;B\aecho $i")
+     #'ignore)
+    ;; Secondary prompt stays part of the initial prompt and does not
+    ;; overwrite :user-input-start.
+    (should (equal '((start-prompt osc133 0 nil)
+                     (update-prompt :user-input-start (0 . 2)))
+                   (mistty-alacritty-vt-collect-changes term)))
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        (concat
+         "$ for i in a b c\n"
+         "[> ]echo $i\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip continue-prompt))))
+      (goto-char (point-min))
+      (forward-line 1)
+      (should (equal '(nil "" nil nil)
+                     (get-text-property (point) 'yank-handler))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-continuation
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     (concat "\e]133;A\aIn [1]: \e]133;B\afor i in (1, 2):\r\n"
+             "\e]133;A;k=c\a   ...: \e]133;B\aprint(i)")
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        (concat
+         "In [1]: for i in (1, 2):\n"
+         "[   ...: ]print(i)\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip continue-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-multiple
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-process-bytes
+       term
+       (concat "\e]133;A\a$ \e]133;B\afor i in a b c\r\n"
+               "\e]133;A;k=s\a> \e]133;B\ado\r\n")
+       #'ignore)
+      (mistty-alacritty-vt-render term cursor 0)
+
+      (mistty-alacritty-vt-process-bytes
+       term
+       (concat "\e]133;A;k=c\a>> \e]133;B\aecho $i\r\n"
+               "\e]133;A;k=s\a> \e]133;B\adone")
+       #'ignore)
+      (goto-char (point-min))
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        (concat
+         "$ for i in a b c\n"
+         "[> ]do\n"
+         "[>> ]echo $i\n"
+         "[> ]done\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip continue-prompt)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-with-leading-blanks
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     (concat "\e]133;A\aIn [1]: \e]133;B\afor i in (1, 2):\r\n"
+             "\e]133;A;k=c\a\e[3C...: \e]133;B\aprint(i)")
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        (concat
+         "In [1]: for i in (1, 2):\n"
+         "[   ...: ]print(i)\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip continue-prompt))))
+      ;; Should not be marked as indent; continue-prompt takes precedence.
+      (should
+       (equal
+        (concat
+         "In [1]: for i in (1, 2):\n"
+         "   ...: print(i)\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip indent)))))))
+
+(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-unclosed
+    (:features mistty-alacritty-vt :shell none)
+  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
+        (cursor (make-marker)))
+    (mistty-alacritty-vt-process-bytes
+     term
+     (concat "\e]133;A\a$ \e]133;B\afor i in a b c\r\n"
+             "\e]133;A;k=c\a\e]133;B\aempty\r\n"
+             "\e]133;A;k=s\a> unclosed")
+     #'ignore)
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render term cursor 0)
+      (should
+       (equal
+        (concat
+         "$ for i in a b c\n"
+         "empty\n"
+         "> unclosed\n")
+        (mistty-test-content
+         :trim nil :show-property '(mistty-skip continue-prompt)))))))
+
 (mistty-deftest mistty-alacritty-vt-link (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 20 10 nil))
         (cursor (make-marker)))

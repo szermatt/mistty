@@ -229,7 +229,7 @@ impl<'e> IntoLisp<'e> for Scrolline {
 /// A point specified by scrolline and column.
 ///
 /// The column number may be larger than the terminal width.
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Copy)]
 pub(crate) struct ScrollPoint {
     pub(crate) line: Scrolline,
     pub(crate) col: Column,

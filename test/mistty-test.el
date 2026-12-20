@@ -5907,6 +5907,39 @@ function prompt {
            (mistty-test-content
             :show (mistty-test-all-inputs)))))
 
+(mistty-deftest mistty-osc133-zsh-right-prompt-mark
+    (:type alacritty
+     :shell ((zsh mistty-test-zsh-osc133
+                  "ZLE_RPROMPT_INDENT=5\n"
+                  "RPS1=$'%{\e]133;P;k=r\a%}< right%{\e]133;B\a%}'\n")))
+  ;; ZLE_RPROMPT_INDENT=5 places the right prompt far enough from the
+  ;; right edge that heuristic detection does not trigger, ensuring
+  ;; OSC 133 P is what marks it.
+  (mistty-send-text "echo foo")
+  (should (string-match "^\\$ echo foo\\[ +< right\\]$"
+                        (mistty-test-content
+                         :show-property '(mistty-skip right-prompt)))))
+
+(mistty-deftest mistty-osc133-zsh-continue-prompt
+    (:type alacritty
+     :shell ((zsh mistty-test-zsh-osc133
+                  "PS1=$'$ %{\e]133;B\a%}'\n"
+                  "PS2=$'%{\e]133;N;k=s\a%}> %{\e]133;B\a%}'\n")))
+  (mistty-send-text "for i in a b; do")
+  (mistty-send-command)
+  (mistty-wait-for-output :str "> " :cursor-at-end t)
+
+  (mistty-send-text "echo $i")
+  (mistty-send-command)
+  (mistty-wait-for-output :str "echo $i\n> " :cursor-at-end t)
+
+  (should (equal
+           (concat "$ for i in a b; do\n"
+                   "[> ]echo $i\n"
+                   "[> ]")
+           (mistty-test-content
+            :show-property '(mistty-skip continue-prompt)))))
+
 (mistty-deftest mistty-osc133-prompt-set-properties (:shell ((bash "PS1='$ \\033]133;B\\007'")) :type all)
   (mistty-send-text "echo foobar")
   ;; With OSC133 B, MisTTY sets text properties on the prompt that

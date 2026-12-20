@@ -1189,7 +1189,7 @@ MisTTY supports the following OSC control sequences:
 
 .. _osc133:
 
-- *OSC 133; A-D ; <options> ST*
+- *OSC 133; A-D, P ; <options> ST*
 
 Escape sequences that help terminals identify shell commands and their
 output, originally defined by FinalTerm. (on both `alacritty` and
@@ -1219,8 +1219,21 @@ prompt.
 prompt, usually from a precmd function. Sending out this code allows
 MisTTY to know that user input is expected.
 
-*OSC 133;A* supports semicolon-separated options that customize how
-MisTTY moves the cursor on the prompt:
+*OSC 133;A* supports semicolon-separated options. To identify the kind
+of prompt (on `alacritty` only):
+
+- ``k=i``: Initial (main) prompt. This is the default.
+- ``k=s``: Secondary or continuation prompt (such as ``PS2`` on Bash).
+  Unlike an initial prompt, this stays part of the current prompt
+  rather than starting a new one. It must be paired with *OSC 133;B*
+  at the end of the secondary prompt on the same line.
+
+- ``k=c``: Continuation prompt. The difference with ``k=s`` is that it
+  should be possible to move the cursor back to the initial prompt. This
+  is otherwise identical to a secondary prompt.
+
+For initial prompts, *OSC 133;A* also supports options that customize
+how MisTTY moves the cursor on the prompt:
 
 - ``click_events=1``: Kitty extension indicating that the shell accepts
   SGR mouse click events to position the cursor on the prompt (if allowed
@@ -1235,32 +1248,53 @@ MisTTY moves the cursor on the prompt:
 - ``cl=v`` or ``cl=w``: Move vertically across lines using up and down
   arrow keys, in addition to left and right.
 
-*OSC 133;B ST* should be sent just after having written the prompt, to
-signal the start of user input. It should be sent out at the very end
-of the prompt.
+*OSC 133;P;k=r ST* marks the start of a right prompt. ``k=r``
+identifies a Right prompt. MisTTY having reliable position information
+about right prompts is important for cursor movements and edits to
+work.
+
+*OSC 133;B ST* should be sent just after having written a prompt, to
+signal the end of that prompt and the start of user input. It should
+be sent out at the very end of the prompt. It to the last prompt
+opened with *OSC 133;A* or *OSC 133;P*.
 
 Sending out a OSC 133 B code allows MisTTY to mark prompts so that
 commands such as `beginning-of-line` or `imenu` are aware of where
 user input starts. This can be done independently of sending out the
-other codes.
+other codes. Marking secondary prompts (``PS2``) with *OSC 133;A;k=s*
+(or ``k=c``) and *OSC 133;B*, and right prompts with *OSC 133;P;k=r*,
+lets MisTTY handle them without relying on heuristics.
 
 .. code-block:: bash
-   :caption: OSC 133 B code for bash
+   :caption: OSC 133 codes for bash prompts
 
-   PS1=$PS1'\e]133;B\007'
+   PS1=$PS1'\[\e]133;B\007\]'
+   PS2='\[\e]133;A;k=s\007\]'$PS2'\[\e]133;B\007\]'
 
 .. code-block:: zsh
-   :caption: OSC 133 B code for zsh
+   :caption: OSC 133 codes for zsh prompts
 
-   PS1=$PS1$(printf '\e]133;B\007')
+   PS1=$PS1$'%{\e]133;B\a%}'
+   PS2=$'%{\e]133;A;k=s\a%}'$PS2$'%{\e]133;B\a%}'
+   # If you use a right prompt:
+   RPS1=$'%{\e]133;P;k=r\a%}'$RPS1$'%{\e]133;B\a%}'
 
 .. code-block:: fish
-   :caption: OSC 133 B code for fish
+   :caption: OSC 133 codes for fish prompts
 
    functions -c fish_prompt orig_fish_prompt
 
    function fish_prompt
      orig_fish_prompt
+     printf "\033]133;B\007"
+   end
+
+   # If you use a right prompt:
+   functions -c fish_right_prompt orig_fish_right_prompt
+
+   function fish_right_prompt
+     printf "\033]133;P;k=r\007"
+     orig_fish_right_prompt
      printf "\033]133;B\007"
    end
 
@@ -1308,7 +1342,5 @@ corresponding MisTTY buffer.
 .. note::
 
    Different terminals may interpret OSC 133 codes differently. MisTTY
-   supports codes A, B, C, and D for marking the user input and prompt
-   sections and tracking command completion.
-
-To extend the set of OSC codes supported by MisTTY, see :ref:`ext_osc`.
+   supports codes A, B, C, D, and P for marking the user input and
+   prompt sections and tracking command completion.

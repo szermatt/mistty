@@ -1561,7 +1561,7 @@ mistty-alacritty-osc52}
 @itemize -
 
 @item 
-`OSC 133; A-D ; <options> ST'
+`OSC 133; A-D, P ; <options> ST'
 @end itemize
 
 Escape sequences that help terminals identify shell commands and their
@@ -1588,8 +1588,29 @@ prompt.
 prompt, usually from a precmd function. Sending out this code allows
 MisTTY to know that user input is expected.
 
-`OSC 133;A' supports semicolon-separated options that customize how
-MisTTY moves the cursor on the prompt:
+`OSC 133;A' supports semicolon-separated options. To identify the kind
+of prompt (on @cite{alacritty} only):
+
+
+@itemize -
+
+@item 
+@code{k=i}: Initial (main) prompt. This is the default.
+
+@item 
+@code{k=s}: Secondary or continuation prompt (such as @code{PS2} on Bash).
+Unlike an initial prompt, this stays part of the current prompt
+rather than starting a new one. It must be paired with `OSC 133;B'
+at the end of the secondary prompt on the same line.
+
+@item 
+@code{k=c}: Continuation prompt. The difference with @code{k=s} is that it
+should be possible to move the cursor back to the initial prompt. This
+is otherwise identical to a secondary prompt.
+@end itemize
+
+For initial prompts, `OSC 133;A' also supports options that customize
+how MisTTY moves the cursor on the prompt:
 
 
 @itemize -
@@ -1617,22 +1638,31 @@ only.
 arrow keys, in addition to left and right.
 @end itemize
 
-`OSC 133;B ST' should be sent just after having written the prompt, to
-signal the start of user input. It should be sent out at the very end
-of the prompt.
+`OSC 133;P;k=r ST' marks the start of a right prompt. @code{k=r}
+identifies a Right prompt. MisTTY having reliable position information
+about right prompts is important for cursor movements and edits to
+work.
+
+`OSC 133;B ST' should be sent just after having written a prompt, to
+signal the end of that prompt and the start of user input. It should
+be sent out at the very end of the prompt. It to the last prompt
+opened with `OSC 133;A' or `OSC 133;P'.
 
 Sending out a OSC 133 B code allows MisTTY to mark prompts so that
 commands such as @cite{beginning-of-line} or @cite{imenu} are aware of where
 user input starts. This can be done independently of sending out the
-other codes.
+other codes. Marking secondary prompts (@code{PS2}) with `OSC 133;A;k=s'
+(or @code{k=c}) and `OSC 133;B', and right prompts with `OSC 133;P;k=r',
+lets MisTTY handle them without relying on heuristics.
 
 
 @float LiteralBlock
 
-@caption{OSC 133 B code for bash}
+@caption{OSC 133 codes for bash prompts}
 
 @example
-PS1=$PS1'\e]133;B\007'
+PS1=$PS1'\[\e]133;B\007\]'
+PS2='\[\e]133;A;k=s\007\]'$PS2'\[\e]133;B\007\]'
 @end example
 
 @end float
@@ -1641,10 +1671,13 @@ PS1=$PS1'\e]133;B\007'
 
 @float LiteralBlock
 
-@caption{OSC 133 B code for zsh}
+@caption{OSC 133 codes for zsh prompts}
 
 @example
-PS1=$PS1$(printf '\e]133;B\007')
+PS1=$PS1$'%@{\e]133;B\a%@}'
+PS2=$'%@{\e]133;A;k=s\a%@}'$PS2$'%@{\e]133;B\a%@}'
+# If you use a right prompt:
+RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1$'%@{\e]133;B\a%@}'
 @end example
 
 @end float
@@ -1653,13 +1686,22 @@ PS1=$PS1$(printf '\e]133;B\007')
 
 @float LiteralBlock
 
-@caption{OSC 133 B code for fish}
+@caption{OSC 133 codes for fish prompts}
 
 @example
 functions -c fish_prompt orig_fish_prompt
 
 function fish_prompt
   orig_fish_prompt
+  printf "\033]133;B\007"
+end
+
+# If you use a right prompt:
+functions -c fish_right_prompt orig_fish_right_prompt
+
+function fish_right_prompt
+  printf "\033]133;P;k=r\007"
+  orig_fish_right_prompt
   printf "\033]133;B\007"
 end
 @end example
@@ -1730,15 +1772,13 @@ corresponding MisTTY buffer.
 @cartouche
 @quotation Note 
 Different terminals may interpret OSC 133 codes differently. MisTTY
-supports codes A, B, C, and D for marking the user input and prompt
-sections and tracking command completion.
+supports codes A, B, C, D, and P for marking the user input and
+prompt sections and tracking command completion.
 @end quotation
 @end cartouche
 
-To extend the set of OSC codes supported by MisTTY, see @ref{37,,OSC Sequences}.
-
 @node Shells,Extending MisTTY,Usage,Contents
-@anchor{shells doc}@anchor{38}@anchor{shells id1}@anchor{39}@anchor{shells shells}@anchor{12}
+@anchor{shells doc}@anchor{37}@anchor{shells id1}@anchor{38}@anchor{shells shells}@anchor{12}
 @section Shells
 
 
@@ -1751,7 +1791,7 @@ To extend the set of OSC codes supported by MisTTY, see @ref{37,,OSC Sequences}.
 @end menu
 
 @node Bash,Fish,,Shells
-@anchor{shells bash}@anchor{3a}@anchor{shells id2}@anchor{3b}
+@anchor{shells bash}@anchor{39}@anchor{shells id2}@anchor{3a}
 @subsection Bash
 
 
@@ -1783,7 +1823,7 @@ enable directory tracking, as documented in @ref{31,,Directory tracking in Bash}
 @end menu
 
 @node Multi-line prompts in Bash,Directory tracking in Bash,,Bash
-@anchor{shells multi-line-prompts-in-bash}@anchor{3c}
+@anchor{shells multi-line-prompts-in-bash}@anchor{3b}
 @subsubsection Multi-line prompts in Bash
 
 
@@ -1806,7 +1846,7 @@ where these are significant, you will need to remove trailing spaces
 using @code{C-d} or @code{DEL}.
 
 @node Directory tracking in Bash,VI mode in Bash,Multi-line prompts in Bash,Bash
-@anchor{shells bash-dirtrack}@anchor{31}@anchor{shells directory-tracking-in-bash}@anchor{3d}
+@anchor{shells bash-dirtrack}@anchor{31}@anchor{shells directory-tracking-in-bash}@anchor{3c}
 @subsubsection Directory tracking in Bash
 
 
@@ -1857,7 +1897,7 @@ For example:
 @end example
 
 @node VI mode in Bash,Fancy prompts in Bash,Directory tracking in Bash,Bash
-@anchor{shells vi-mode-in-bash}@anchor{3e}
+@anchor{shells vi-mode-in-bash}@anchor{3d}
 @subsubsection VI mode in Bash
 
 
@@ -1886,7 +1926,7 @@ fi
 @end example
 
 @node Fancy prompts in Bash,,VI mode in Bash,Bash
-@anchor{shells fancy-prompts-in-bash}@anchor{3f}
+@anchor{shells fancy-prompts-in-bash}@anchor{3e}
 @subsubsection Fancy prompts in Bash
 
 
@@ -1898,18 +1938,22 @@ may arise.
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out @ref{35,,OSC 133} codes to
 help MisTTY correctly identify your prompt. Assuming you have a
-working PS1 already, OSC 133 support can be added with:
+working PS1 and PS2 already, OSC 133 support can be added with:
 
 @example
 PS1='\[\e]133;A\007\]'$PS1'\[\e]133;B\007\]'
+PS2='\[\e]133;A;k=s\007\]'$PS2'\[\e]133;B\007\]'
 @end example
 
-If you forget to put the OSC sequences in PS1 within @code{\[...\]}, Bash
-might be confused by the OSC sequences and you might have strange
-issues when exiting reverse-i-search.
+Marking @code{PS2} with @code{A;k=s} lets MisTTY recognize secondary prompts
+so it skips over them and omits them when copying text.
+
+If you forget to put the OSC sequences in PS1 or PS2 within
+@code{\[...\]}, Bash might be confused by the OSC sequences and you might
+have strange issues when exiting reverse-i-search.
 
 @node Fish,Zsh,Bash,Shells
-@anchor{shells fish}@anchor{40}@anchor{shells id3}@anchor{41}
+@anchor{shells fish}@anchor{3f}@anchor{shells id3}@anchor{40}
 @subsection Fish
 
 
@@ -1928,7 +1972,7 @@ paste mode, on by default, so it should not be turned off.
 @end menu
 
 @node Autosuggestions in Fish,Command History in Fish,,Fish
-@anchor{shells autosuggestions-in-fish}@anchor{42}
+@anchor{shells autosuggestions-in-fish}@anchor{41}
 @subsubsection Autosuggestions in Fish
 
 
@@ -1940,7 +1984,7 @@ The recommended way of accepting an autosuggestion in MisTTY is to
 type @code{C-e}. This works in normal terminals as well.
 
 @node Command History in Fish,Directory tracking in Fish,Autosuggestions in Fish,Fish
-@anchor{shells command-history-in-fish}@anchor{43}
+@anchor{shells command-history-in-fish}@anchor{42}
 @subsubsection Command History in Fish
 
 
@@ -1975,7 +2019,7 @@ use @code{C-q <up>} @code{C-q <down>} @code{C-q <left>} @code{C-q <right>}, or e
 @end itemize
 
 @node Directory tracking in Fish,Multi-line prompts in Fish,Command History in Fish,Fish
-@anchor{shells directory-tracking-in-fish}@anchor{44}@anchor{shells fish-dirtrack}@anchor{2c}
+@anchor{shells directory-tracking-in-fish}@anchor{43}@anchor{shells fish-dirtrack}@anchor{2c}
 @subsubsection Directory tracking in Fish
 
 
@@ -1999,7 +2043,7 @@ such sequence are either ignored or understood by most terminals. You
 might already have it set up.
 
 @node Multi-line prompts in Fish,Autopair in Fish,Directory tracking in Fish,Fish
-@anchor{shells multi-line-prompts-in-fish}@anchor{45}
+@anchor{shells multi-line-prompts-in-fish}@anchor{44}
 @subsubsection Multi-line prompts in Fish
 
 
@@ -2015,7 +2059,7 @@ mistty-skip-empty-spaces} allows you to turn that on or off in a
 MisTTY buffer.
 
 @node Autopair in Fish,VI mode in Fish,Multi-line prompts in Fish,Fish
-@anchor{shells autopair-fish}@anchor{46}@anchor{shells autopair-in-fish}@anchor{47}
+@anchor{shells autopair-fish}@anchor{45}@anchor{shells autopair-in-fish}@anchor{46}
 @subsubsection Autopair in Fish
 
 
@@ -2044,7 +2088,7 @@ example, if bracketed paste always on, newly-inserted text is always
 highlighted.
 
 @node VI mode in Fish,Fancy prompts in Fish,Autopair in Fish,Fish
-@anchor{shells vi-mode-in-fish}@anchor{48}
+@anchor{shells vi-mode-in-fish}@anchor{47}
 @subsubsection VI mode in Fish
 
 
@@ -2063,7 +2107,7 @@ end
 @end example
 
 @node Fancy prompts in Fish,,VI mode in Fish,Fish
-@anchor{shells fancy-prompts-in-fish}@anchor{49}
+@anchor{shells fancy-prompts-in-fish}@anchor{48}
 @subsubsection Fancy prompts in Fish
 
 
@@ -2071,10 +2115,12 @@ MisTTY is known to work with powerline-shell prompts or Tide@comma{} on Fish@foo
 
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out @ref{35,,OSC 133} codes to
-help MisTTY correctly identify your prompt.
+help MisTTY correctly identify your prompt. In particular, if you use
+a right prompt, marking it with @code{OSC 133;P;k=r} lets MisTTY identify
+it reliably instead of relying on heuristics.
 
 @node Zsh,IPython,Fish,Shells
-@anchor{shells id4}@anchor{4a}@anchor{shells zsh}@anchor{4b}
+@anchor{shells id4}@anchor{49}@anchor{shells zsh}@anchor{4a}
 @subsection Zsh
 
 
@@ -2095,7 +2141,7 @@ unexpected results if you yank text containing special characters.
 @end menu
 
 @node Autosuggestions in Zsh,Directory tracking in Zsh,,Zsh
-@anchor{shells autosuggestions-in-zsh}@anchor{4c}
+@anchor{shells autosuggestions-in-zsh}@anchor{4b}
 @subsubsection Autosuggestions in Zsh
 
 
@@ -2108,7 +2154,7 @@ The recommended way of accepting an autosuggestion in MisTTY is to
 type @code{C-e}. This works in normal terminals as well.
 
 @node Directory tracking in Zsh,Multi-line prompts in Zsh,Autosuggestions in Zsh,Zsh
-@anchor{shells directory-tracking-in-zsh}@anchor{4d}@anchor{shells zsh-dirtrack}@anchor{2d}
+@anchor{shells directory-tracking-in-zsh}@anchor{4c}@anchor{shells zsh-dirtrack}@anchor{2d}
 @subsubsection Directory tracking in Zsh
 
 
@@ -2127,7 +2173,7 @@ Such sequence are either ignored or understood by any well-behaved
 terminals, so you shouldn’t need to check the terminal.
 
 @node Multi-line prompts in Zsh,Autopair in Zsh,Directory tracking in Zsh,Zsh
-@anchor{shells multi-line-prompts-in-zsh}@anchor{4e}
+@anchor{shells multi-line-prompts-in-zsh}@anchor{4d}
 @subsubsection Multi-line prompts in Zsh
 
 
@@ -2150,7 +2196,7 @@ where these are significant, you will need to remove trailing spaces
 using @code{C-d} or @code{DEL}.
 
 @node Autopair in Zsh,VI mode in Zsh,Multi-line prompts in Zsh,Zsh
-@anchor{shells autopair-in-zsh}@anchor{4f}@anchor{shells autopair-zsh}@anchor{50}
+@anchor{shells autopair-in-zsh}@anchor{4e}@anchor{shells autopair-zsh}@anchor{4f}
 @subsubsection Autopair in Zsh
 
 
@@ -2176,7 +2222,7 @@ example, if bracketed paste always on, newly-inserted text is always
 highlighted.
 
 @node VI mode in Zsh,Fancy prompts in Zsh,Autopair in Zsh,Zsh
-@anchor{shells vi-mode-in-zsh}@anchor{51}
+@anchor{shells vi-mode-in-zsh}@anchor{50}
 @subsubsection VI mode in Zsh
 
 
@@ -2195,7 +2241,7 @@ fi
 @end example
 
 @node Fancy prompts in Zsh,,VI mode in Zsh,Zsh
-@anchor{shells fancy-prompts-in-zsh}@anchor{52}
+@anchor{shells fancy-prompts-in-zsh}@anchor{51}
 @subsubsection Fancy prompts in Zsh
 
 
@@ -2228,12 +2274,23 @@ function osc133_preexec() @{
 preexec_functions+=(osc133_preexec)
 @end example
 
+It is also recommended to mark the end of @code{PS1} with @code{B},
+secondary prompts (@code{PS2}) with @code{A;k=s} and @code{B}, and right
+prompts (@code{RPS1}) with @code{P;k=r} (and @code{B}):
+
+@example
+PS1=$PS1$'%@{\e]133;B\a%@}'
+PS2=$'%@{\e]133;A;k=s\a%@}'$PS2$'%@{\e]133;B\a%@}'
+# If you use a right prompt:
+RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1$'%@{\e]133;B\a%@}'
+@end example
+
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out @ref{35,,OSC 133 codes} to
 help MisTTY correctly identify your prompt.
 
 @node IPython,,Zsh,Shells
-@anchor{shells id5}@anchor{53}@anchor{shells ipython}@anchor{54}
+@anchor{shells id5}@anchor{52}@anchor{shells ipython}@anchor{53}
 @subsection IPython
 
 
@@ -2258,11 +2315,14 @@ Go to @code{M-x configure-option mistty-multi-line-continue-prompts}
 and add to the list a regular expression that matches your IPython
 continue prompt, that is, the prompt that IPython adds to the second
 and later lines of input. Again, be specific. The regular expression
-shouldn’t match any other prompts. You don’t need to do anything here
-if you configured IPython to not output any continue prompt.
+shouldn’t match any other prompts.
+
+You don’t need to do anything here if you configured IPython to not
+output any continue prompt, or to output continue prompt marked with
+@code{OSC 133;A;k=c} and @code{OSC 133;B} (see @ref{35,,OSC 133}).
 
 @node Extending MisTTY,FAQ,Shells,Contents
-@anchor{extensions doc}@anchor{55}@anchor{extensions extending-mistty}@anchor{56}
+@anchor{extensions doc}@anchor{54}@anchor{extensions extending-mistty}@anchor{55}
 @section Extending MisTTY
 
 
@@ -2277,7 +2337,7 @@ if you configured IPython to not output any continue prompt.
 @end menu
 
 @node Hooks,OSC Sequences,,Extending MisTTY
-@anchor{extensions hooks}@anchor{36}@anchor{extensions id1}@anchor{57}
+@anchor{extensions hooks}@anchor{36}@anchor{extensions id1}@anchor{56}
 @subsection Hooks
 
 
@@ -2296,7 +2356,7 @@ if you configured IPython to not output any continue prompt.
 @end menu
 
 @node mistty-mode-hook,mistty-interactive-insert-hook,,Hooks
-@anchor{extensions mistty-mode-hook}@anchor{58}
+@anchor{extensions mistty-mode-hook}@anchor{57}
 @subsubsection mistty-mode-hook
 
 
@@ -2328,7 +2388,7 @@ you could do:
 @geindex hook; mistty-interactive-interactive
 
 @node mistty-interactive-insert-hook,mistty-after-process-start-hook,mistty-mode-hook,Hooks
-@anchor{extensions mistty-interactive-insert-hook}@anchor{59}
+@anchor{extensions mistty-interactive-insert-hook}@anchor{58}
 @subsubsection mistty-interactive-insert-hook
 
 
@@ -2352,7 +2412,7 @@ prefer to trigger the auto-completion UI yourself by adding your own
 function to this hook and turning the above option off.
 
 @node mistty-after-process-start-hook,mistty-after-process-end-hook,mistty-interactive-insert-hook,Hooks
-@anchor{extensions mistty-after-process-start-hook}@anchor{5a}
+@anchor{extensions mistty-after-process-start-hook}@anchor{59}
 @subsubsection mistty-after-process-start-hook
 
 
@@ -2363,7 +2423,7 @@ usually a shell. The process itself is available as
 typically empty, as no output from the process has been processed.
 
 @node mistty-after-process-end-hook,mistty-entered-fullscreen-hook,mistty-after-process-start-hook,Hooks
-@anchor{extensions mistty-after-process-end-hook}@anchor{5b}
+@anchor{extensions mistty-after-process-end-hook}@anchor{5a}
 @subsubsection mistty-after-process-end-hook
 
 
@@ -2382,7 +2442,7 @@ the shell exits successfully, with @code{mistty-kill-buffer} or
 @end example
 
 @node mistty-entered-fullscreen-hook,mistty-left-fullscreen-hook,mistty-after-process-end-hook,Hooks
-@anchor{extensions mistty-entered-fullscreen-hook}@anchor{5c}
+@anchor{extensions mistty-entered-fullscreen-hook}@anchor{5b}
 @subsubsection mistty-entered-fullscreen-hook
 
 
@@ -2394,7 +2454,7 @@ terminal zone is limited to inserts and single-line deletes at the
 cursor.
 
 @node mistty-left-fullscreen-hook,mistty-prompt-opened-hook,mistty-entered-fullscreen-hook,Hooks
-@anchor{extensions mistty-left-fullscreen-hook}@anchor{5d}
+@anchor{extensions mistty-left-fullscreen-hook}@anchor{5c}
 @subsubsection mistty-left-fullscreen-hook
 
 
@@ -2407,7 +2467,7 @@ the changes to the terminal application (and falling back to limited
 editing at the cursor outside of prompts).
 
 @node mistty-prompt-opened-hook,mistty-command-started-hook,mistty-left-fullscreen-hook,Hooks
-@anchor{extensions mistty-prompt-opened-hook}@anchor{5e}
+@anchor{extensions mistty-prompt-opened-hook}@anchor{5d}
 @subsubsection mistty-prompt-opened-hook
 
 
@@ -2422,7 +2482,7 @@ with point at the beginning of the prompt. Note that the prompt might
 still be empty at the time this hook is called.
 
 @node mistty-command-started-hook,mistty-command-finished-hook,mistty-prompt-opened-hook,Hooks
-@anchor{extensions mistty-command-started-hook}@anchor{5f}
+@anchor{extensions mistty-command-started-hook}@anchor{5e}
 @subsubsection mistty-command-started-hook
 
 
@@ -2438,7 +2498,7 @@ hook functions receive one argument, @code{CMDLINE}, which is either
 (through @code{cmdline_url}).
 
 @node mistty-command-finished-hook,mistty-secondary-mode-changed-hook,mistty-command-started-hook,Hooks
-@anchor{extensions mistty-command-finished-hook}@anchor{60}
+@anchor{extensions mistty-command-finished-hook}@anchor{5f}
 @subsubsection mistty-command-finished-hook
 
 
@@ -2464,7 +2524,7 @@ On Emacs 30 and later, this hook contains
 notifications when commands complete (see @ref{35,,OSC 133}).
 
 @node mistty-secondary-mode-changed-hook,,mistty-command-finished-hook,Hooks
-@anchor{extensions mistty-secondary-mode-changed-hook}@anchor{61}
+@anchor{extensions mistty-secondary-mode-changed-hook}@anchor{60}
 @subsubsection mistty-secondary-mode-changed-hook
 
 
@@ -2481,7 +2541,7 @@ returned by @code{mistty-secondary-mode} (@code{dead},
 or @code{full}).
 
 @node OSC Sequences,Writing Your Own Commands,Hooks,Extending MisTTY
-@anchor{extensions ext-osc}@anchor{37}@anchor{extensions osc-sequences}@anchor{62}
+@anchor{extensions ext-osc}@anchor{61}@anchor{extensions osc-sequences}@anchor{62}
 @subsection OSC Sequences
 
 
@@ -3104,7 +3164,7 @@ configure this behavior on a command-by-command basis with
 or globally with @code{M-x configure-option
 mistty-bracketed-paste-default}
 
-For details, see  @ref{46,,Autopair in Fish} or @ref{50,,Autopair in Zsh}
+For details, see  @ref{45,,Autopair in Fish} or @ref{4f,,Autopair in Zsh}
 @end quotation
 
 @node Contributing,,FAQ,Contents

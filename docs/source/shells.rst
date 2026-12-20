@@ -138,15 +138,19 @@ may arise.
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out :ref:`OSC 133 <osc133>` codes to
 help MisTTY correctly identify your prompt. Assuming you have a
-working PS1 already, OSC 133 support can be added with:
+working PS1 and PS2 already, OSC 133 support can be added with:
 
 .. code-block:: bash
 
     PS1='\[\e]133;A\007\]'$PS1'\[\e]133;B\007\]'
+    PS2='\[\e]133;A;k=s\007\]'$PS2'\[\e]133;B\007\]'
 
-If you forget to put the OSC sequences in PS1 within ``\[...\]``, Bash
-might be confused by the OSC sequences and you might have strange
-issues when exiting reverse-i-search.
+Marking ``PS2`` with ``A;k=s`` lets MisTTY recognize secondary prompts
+so it skips over them and omits them when copying text.
+
+If you forget to put the OSC sequences in PS1 or PS2 within
+``\[...\]``, Bash might be confused by the OSC sequences and you might
+have strange issues when exiting reverse-i-search.
 
 .. _fish:
 
@@ -286,7 +290,9 @@ MisTTY is known to work with powerline-shell prompts or `Tide, on Fish
 
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out :ref:`OSC 133 <osc133>` codes to
-help MisTTY correctly identify your prompt.
+help MisTTY correctly identify your prompt. In particular, if you use
+a right prompt, marking it with ``OSC 133;P;k=r`` lets MisTTY identify
+it reliably instead of relying on heuristics.
 
 .. _zsh:
 
@@ -427,6 +433,17 @@ The minimum configuration that would help MisTTY might look like this:
  }
  preexec_functions+=(osc133_preexec)
 
+It is also recommended to mark the end of ``PS1`` with ``B``,
+secondary prompts (``PS2``) with ``A;k=s`` and ``B``, and right
+prompts (``RPS1``) with ``P;k=r`` (and ``B``):
+
+.. code-block:: zsh
+
+ PS1=$PS1$'%{\e]133;B\a%}'
+ PS2=$'%{\e]133;A;k=s\a%}'$PS2$'%{\e]133;B\a%}'
+ # If you use a right prompt:
+ RPS1=$'%{\e]133;P;k=r\a%}'$RPS1$'%{\e]133;B\a%}'
+
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out :ref:`OSC 133 codes <osc133>` to
 help MisTTY correctly identify your prompt.
@@ -458,5 +475,8 @@ Go to :kbd:`M-x configure-option mistty-multi-line-continue-prompts`
 and add to the list a regular expression that matches your IPython
 continue prompt, that is, the prompt that IPython adds to the second
 and later lines of input. Again, be specific. The regular expression
-shouldn't match any other prompts. You don't need to do anything here
-if you configured IPython to not output any continue prompt.
+shouldn't match any other prompts.
+
+You don't need to do anything here if you configured IPython to not
+output any continue prompt, or to output continue prompt marked with
+``OSC 133;A;k=c`` and ``OSC 133;B`` (see :ref:`OSC 133 <osc133>`).

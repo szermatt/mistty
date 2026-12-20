@@ -97,7 +97,7 @@ pub(crate) enum PromptKind {
 
     /// Secondary prompt.
     ///
-    /// A continuation prompt does *not* allow the user to go back up to
+    /// A secondary prompt does *not* allow the user to go back up to
     /// the previous prompt.
     Secondary,
 

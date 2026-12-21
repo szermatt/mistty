@@ -25,14 +25,14 @@
 (require 'mistty-prompt)
 
 (defun mistty-changeset-test-setup-hook ()
-  ;; mistty--after-change-on-work schedules a timer to pickup the
+  ;; mistty--after-change schedules a timer to pickup the
   ;; change if it thinks it's run outside of a command. This turns it
   ;; off.
   (setq-local this-command 'test)
   (setq-local mistty--cursor (copy-marker (point-min)))
   (setq-local mistty--prompt-cell (mistty--make-prompt-cell))
-  (add-hook 'before-change-functions #'mistty--before-change-on-work nil t)
-  (add-hook 'after-change-functions #'mistty--after-change-on-work nil t))
+  (add-hook 'before-change-functions #'mistty--before-change nil t)
+  (add-hook 'after-change-functions #'mistty--after-change nil t))
 
 (ert-deftest mistty-changeset-test-collect-modifications-delete-after-replace ()
   (ert-with-test-buffer ()

@@ -1148,8 +1148,8 @@ Returns M or a new marker."
 
 (defun mistty--add-replay-hooks ()
   "Register hooks for tracking and replaying changes."
-  (add-hook 'before-change-functions #'mistty--before-change-on-work nil t)
-  (add-hook 'after-change-functions #'mistty--after-change-on-work nil t)
+  (add-hook 'before-change-functions #'mistty--before-change nil t)
+  (add-hook 'after-change-functions #'mistty--after-change nil t)
   (add-hook 'pre-command-hook #'mistty--pre-command nil t)
   (add-hook 'post-command-hook #'mistty--post-command-undo nil t)
   (add-hook 'post-command-hook #'mistty--post-command-cursor nil t)
@@ -1158,8 +1158,8 @@ Returns M or a new marker."
 
 (defun mistty--remove-replay-hooks ()
   "Unregister hooks for tracking and replaying changes."
-  (remove-hook 'before-change-functions #'mistty--before-change-on-work t)
-  (remove-hook 'after-change-functions #'mistty--after-change-on-work t)
+  (remove-hook 'before-change-functions #'mistty--before-change t)
+  (remove-hook 'after-change-functions #'mistty--after-change t)
   (remove-hook 'pre-command-hook #'mistty--pre-command t)
   (remove-hook 'post-command-hook #'mistty--post-command-undo t)
   (remove-hook 'post-command-hook #'mistty--post-command-quit t)
@@ -2600,7 +2600,7 @@ buffers."
            (end-of-line n)
            (mistty--interact-done)))))))
 
-(defun mistty--before-change-on-work (_beg end)
+(defun mistty--before-change (_beg end)
   "Prepare for allowing modifications on the work buffer up to END.
 
 This is meant to be added to `before-change-functions'."
@@ -2620,7 +2620,7 @@ This is meant to be added to `before-change-functions'."
       ;; to the terminal.
       (mistty--schedule-pickup-changes))))
 
-(defun mistty--after-change-on-work (beg end old-length)
+(defun mistty--after-change (beg end old-length)
   "Handler for modifications made to the work buffer.
 
   BEG and END are the changed region and OLD-LENGTH the length of

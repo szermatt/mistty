@@ -2604,21 +2604,22 @@ buffers."
   "Prepare for allowing modifications on the work buffer up to END.
 
 This is meant to be added to `before-change-functions'."
-  (when (and mistty-sync-marker (>= end mistty-sync-marker))
-    (unless (mistty--active-changeset)
-      (mistty--activate-changeset
-       :command (if (eq this-command t)
-                    real-this-command
-                  this-command)
-       :possible-prompt (mistty--detect-possible-prompt)))
-    ;; Since the terminal zone is about to be modified, switch to the
-    ;; more expensive version of refresh that conserves markers.
-    (setq mistty--refresh-keep-markers t)
-    (unless this-command
-      ;; Outside of a command, use an idle timer
-      ;; to later on pickup the change and send it
-      ;; to the terminal.
-      (mistty--schedule-pickup-changes))))
+  (mistty-with-errors-logged "before-change"
+    (when (and mistty-sync-marker (>= end mistty-sync-marker))
+      (unless (mistty--active-changeset)
+        (mistty--activate-changeset
+         :command (if (eq this-command t)
+                      real-this-command
+                    this-command)
+         :possible-prompt (mistty--detect-possible-prompt))
+        ;; Since the terminal zone is about to be modified, switch to the
+        ;; more expensive version of refresh that conserves markers.
+        (setq mistty--refresh-keep-markers t)
+        (unless this-command
+          ;; Outside of a command, use an idle timer
+          ;; to later on pickup the change and send it
+          ;; to the terminal.
+          (mistty--schedule-pickup-changes))))))
 
 (defun mistty--after-change (beg end old-length)
   "Handler for modifications made to the work buffer.
@@ -2627,15 +2628,16 @@ This is meant to be added to `before-change-functions'."
   that region before the change.
 
   This is meant to be added to ==\'after-change-functions."
-  (when (and mistty-sync-marker (>= end mistty-sync-marker))
-    (when-let* ((cs (mistty--active-changeset)))
-      (let ((inhibit-read-only t)
-            ;; Restrict change tracking to sync region
-            (beg (max beg mistty-sync-marker))
-            (end (max end mistty-sync-marker))
-            (old-end (max (+ beg old-length) mistty-sync-marker)))
-        (mistty--inhibit-undo
-         (mistty--changeset-mark-region cs beg end old-end))))))
+  (mistty-with-errors-logged "after-change"
+    (when (and mistty-sync-marker (>= end mistty-sync-marker))
+      (when-let* ((cs (mistty--active-changeset)))
+        (let ((inhibit-read-only t)
+              ;; Restrict change tracking to sync region
+              (beg (max beg mistty-sync-marker))
+              (end (max end mistty-sync-marker))
+              (old-end (max (+ beg old-length) mistty-sync-marker)))
+          (mistty--inhibit-undo
+           (mistty--changeset-mark-region cs beg end old-end)))))))
 
 (defun mistty--can-click-to-move-p (prompt)
   "Check whether clicking can be used to move the cursor in PROMPT."

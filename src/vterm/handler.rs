@@ -947,6 +947,7 @@ mod tests {
                 VTermChange::AppCursor(true),
                 VTermChange::AppKeypad(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),

@@ -35,7 +35,7 @@
 (cl-defstruct (mistty--prompt
                (:constructor mistty--make-prompt)
                (:copier nil))
-  input-id
+  id
 
   ;; prompt source:
   ;;  - regexp
@@ -105,11 +105,9 @@ the current buffer. The current buffer must have scrollines initialized
       (min (mistty--scrolline-end-pos) (+ bol start-chars)))))
 
 (cl-defstruct (mistty--prompt-cell
-               (:constructor mistty--make-prompt-cell
-                             (&aux (counter 0))))
+               (:constructor mistty--make-prompt-cell))
   current
-  archive
-  counter)
+  archive)
 
 (defsubst mistty--get-prompt (cell)
   "Get current prompt from CELL."
@@ -121,9 +119,6 @@ the current buffer. The current buffer must have scrollines initialized
 PROMPT may be a `mistty--prompt' instance or nil.
 
 The old prompt, if any, is pushed into the archive."
-  (when prompt
-    (setf (mistty--prompt-input-id prompt)
-          (cl-incf (mistty--prompt-cell-counter cell))))
   (when-let* ((old (mistty--prompt-cell-current cell)))
     (push old (mistty--prompt-cell-archive cell)))
   (setf (mistty--prompt-cell-current cell) prompt))

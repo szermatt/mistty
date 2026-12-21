@@ -394,13 +394,14 @@ pub(crate) fn kitty_key_seq<'e>(
     }
 }
 
-/// Start a regexp prompt and make it current, return true if a
-/// prompt was created.
+/// Start a regexp prompt and make it current.
+///
+/// If a prompt was created, return its input-id.
 ///
 /// The change will *not* be reported in the next call to
 /// `mistty-alacritty-vt-collect-change`.
 #[defun]
-fn start_regexp_prompt(term: &mut VTermFacade, start: usize) -> Result<bool> {
+fn start_regexp_prompt(term: &mut VTermFacade, start: usize) -> Result<Option<i32>> {
     Ok(term.vterm.start_regexp_prompt(Scrolline(start)))
 }
 

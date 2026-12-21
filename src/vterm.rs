@@ -172,12 +172,13 @@ impl VTerm {
     ///
     /// The change will *not* be reported in the next call to
     /// [VTerm::collect_changes].
-    pub(crate) fn start_regexp_prompt(&mut self, start: Scrolline) -> bool {
-        if let Some(target) = self.prompts.start_regexp_prompt(start) {
+    pub(crate) fn start_regexp_prompt(&mut self, start: Scrolline) -> Option<i32> {
+        if let Some((id, target)) = self.prompts.start_regexp_prompt(start) {
             self.track_modifications_above(target);
-            return true;
+            return Some(id);
         }
-        false
+
+        None
     }
 
     /// End a regexp prompt.
@@ -427,7 +428,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(5))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(5))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(6), Column(2))),
                     ..PromptOptions::default()
@@ -488,7 +489,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(3))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(3))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(4), Column(2))),
                     ..PromptOptions::default()

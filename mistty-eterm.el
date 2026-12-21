@@ -408,6 +408,9 @@ to call `mistty--term-postprocess'.")
   ;; a prompt--cell instance used to share prompts between the work and the term buffer.
   prompt-cell
 
+  ;; Input ID of the last prompt that was created
+  (last-input-id 0)
+
   ;; non-nil if a change was detected above the sync mark
   change-before-scrolline
 
@@ -504,7 +507,8 @@ REPORT-FOCUS control whether focus changes should be reported."
              (term (mistty--make-term-eterm
                     :buf term-buffer
                     :proc proc
-                    :prompt-cell prompt-cell))
+                    :prompt-cell prompt-cell
+                    :last-input-id 0))
              (accum (mistty--make-accumulator
                      #'mistty--emulate-terminal)))
         (setq-local mistty--eterm term)
@@ -871,6 +875,10 @@ to the terminal."
   "Mark regions of ended PROMPT at PROMPT-BEG in TERM."
   (mistty--mark-right-prompt prompt-beg)
   (mistty--mark-prompt-fields prompt prompt-beg))
+
+(cl-defmethod mistty--term-start-regexp-prompt ((term mistty--term-eterm) _start)
+  "Start a regexp prompt for TERM at START and make it current."
+  (cl-incf (mistty--term-eterm-last-input-id term)))
 
 (defun mistty--term-postprocess-changed (accum term)
   "Set \\='mistty-skip on the regions changed since last call.
@@ -1438,7 +1446,7 @@ Detected prompts can be found in `mistty-prompt'."
 
 (cl-defun mistty--register-prompt (source start &key end text user-input-start
                                           movement-type left-key right-key)
-  "Create and register a new prompt or merge it with the current one.
+  "Create and register a new prompt with id or merge it with the current one.
 
 This function also logs the new or updated prompt.
 
@@ -1468,12 +1476,14 @@ this is the same as what's returned by `mistty--prompt' after this call."
         (mistty--prompt-merge-from p other)
 
       ;; Register the new prompt
+      (setf (mistty--prompt-id other)
+            (cl-incf (mistty--term-eterm-last-input-id mistty--eterm)))
       (setq p other)
       (mistty--set-prompt cell p))
     (mistty-log "%s %s prompt #%s [%s-%s]%s%s%s%s%s"
                 (if overlap "Updated" "Detected")
                 (mistty--prompt-source p)
-                (mistty--prompt-input-id p)
+                (mistty--prompt-id p)
                 (mistty--prompt-start p)
                 (or (mistty--prompt-end p) "")
                 (if-let* ((text (mistty--prompt-text p)))
@@ -1497,7 +1507,7 @@ this is the same as what's returned by `mistty--prompt' after this call."
                (> end (mistty--prompt-start p)))
       (mistty-log "Closed %s prompt #%s [%s-%s]"
                   (mistty--prompt-source p)
-                  (mistty--prompt-input-id p)
+                  (mistty--prompt-id p)
                   (mistty--prompt-start p)
                   end)
       (setf (mistty--prompt-end p) end))))
@@ -1512,7 +1522,7 @@ USER-INPUT-START is the start position of user input."
     (when user-input-start
       (mistty-log "Updated %s prompt #%s :user-input-start %S"
                   (mistty--prompt-source p)
-                  (mistty--prompt-input-id p)
+                  (mistty--prompt-id p)
                   user-input-start)
       (setf (mistty--prompt-user-input-start p) user-input-start))))
 
@@ -1536,7 +1546,7 @@ Return non-nil if A < B."
 (defun mistty--prompt-merge-from (p other)
   "Update P with values from OTHER.
 
-P input-id slot is not modified."
+P id slot is not modified."
 
   ;; Select the most trusted source
   (when (mistty--prompt-source<
@@ -1645,7 +1655,7 @@ Everything else is ignored."
            (when (eq 'osc133 (mistty--prompt-source prompt))
              (mistty-log "Closed %s prompt #%s [%s-]"
                          (mistty--prompt-source prompt)
-                         (mistty--prompt-input-id prompt)
+                         (mistty--prompt-id prompt)
                          (mistty--prompt-start prompt))
              (setf (mistty--prompt-end prompt) (mistty--scrolline-at-point)))))
 
@@ -1660,7 +1670,7 @@ Everything else is ignored."
                       (null (mistty--prompt-end prompt)))
              (mistty-log "Aborted %s prompt #%s [%s-]"
                          (mistty--prompt-source prompt)
-                         (mistty--prompt-input-id prompt)
+                         (mistty--prompt-id prompt)
                          (mistty--prompt-start prompt))
              (setf (mistty--prompt-end prompt) (mistty--scrolline-at-point)))))))))
 

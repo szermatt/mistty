@@ -745,17 +745,18 @@ CURSOR-MARKER is updated to the cursor position."
                                sync-scrolline (marker-position sync-pos)))))
 
               ;; prompt changes
-              (`(start-prompt ,source ,start ,replace)
+              (`(start-prompt ,id ,source ,start ,replace)
                (cl-block nil
                  (let* ((cell (mistty--term-alacritty-prompt-cell term))
                         (prompt (mistty--get-prompt cell)))
                    (when (and prompt replace)
+                     (setf (mistty--prompt-id prompt) id)
                      (setf (mistty--prompt-source prompt) source)
                      (setf (mistty--prompt-start prompt) start)
                      (setf (mistty--prompt-end prompt) nil)
                      (mistty-log "Updated %s prompt #%s [%s-]"
                                  (mistty--prompt-source prompt)
-                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-id prompt)
                                  (mistty--prompt-start prompt))
                      (cl-return))
 
@@ -763,15 +764,15 @@ CURSOR-MARKER is updated to the cursor position."
                      (setf (mistty--prompt-end prompt) start)
                      (mistty-log "Ended %s prompt (unexpected) #%s [%s-%s]"
                                  (mistty--prompt-source prompt)
-                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-id prompt)
                                  (mistty--prompt-start prompt)
                                  start))
 
-                   (setq prompt (mistty--make-prompt :source source :start start))
+                   (setq prompt (mistty--make-prompt :id id :source source :start start))
                    (mistty--set-prompt cell prompt)
                    (mistty-log "Detected %s prompt #%s [%s-]"
                                (mistty--prompt-source prompt)
-                               (mistty--prompt-input-id prompt)
+                               (mistty--prompt-id prompt)
                                (mistty--prompt-start prompt)))))
               (`(end-prompt ,end)
                (when-let* ((prompt (mistty--get-prompt
@@ -779,7 +780,7 @@ CURSOR-MARKER is updated to the cursor position."
                  (setf (mistty--prompt-end prompt) end)
                  (mistty-log "Ended %s prompt #%s [%s-%s]"
                              (mistty--prompt-source prompt)
-                             (mistty--prompt-input-id prompt)
+                             (mistty--prompt-id prompt)
                              (mistty--prompt-start prompt)
                              end)))
               (`(update-prompt . ,args-plist)
@@ -789,7 +790,7 @@ CURSOR-MARKER is updated to the cursor position."
                    (setf (mistty--prompt-user-input-start prompt) val)
                    (mistty-log "Updated %s prompt #%s [%s-%s] :user-input-start %s"
                                (mistty--prompt-source prompt)
-                               (mistty--prompt-input-id prompt)
+                               (mistty--prompt-id prompt)
                                (mistty--prompt-start prompt)
                                (mistty--prompt-end prompt)
                                val))
@@ -797,7 +798,7 @@ CURSOR-MARKER is updated to the cursor position."
                    (setf (mistty--prompt-cmdline prompt) cmdline)
                    (mistty-log "Updated %s prompt #%s [%s-%s] :cmdline %S"
                                (mistty--prompt-source prompt)
-                               (mistty--prompt-input-id prompt)
+                               (mistty--prompt-id prompt)
                                (mistty--prompt-start prompt)
                                (mistty--prompt-end prompt)
                                cmdline))
@@ -805,7 +806,7 @@ CURSOR-MARKER is updated to the cursor position."
                    (setf (mistty--prompt-movement-type prompt) val)
                      (mistty-log "Updated %s prompt #%s [%s-%s] :movement-type %s"
                                  (mistty--prompt-source prompt)
-                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-id prompt)
                                  (mistty--prompt-start prompt)
                                  (mistty--prompt-end prompt)
                                  val))
@@ -813,7 +814,7 @@ CURSOR-MARKER is updated to the cursor position."
                    (setf (mistty--prompt-left-key prompt) val)
                      (mistty-log "Updated %s prompt #%s [%s-%s] :left-key %S"
                                  (mistty--prompt-source prompt)
-                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-id prompt)
                                  (mistty--prompt-start prompt)
                                  (mistty--prompt-end prompt)
                                  val))
@@ -821,7 +822,7 @@ CURSOR-MARKER is updated to the cursor position."
                    (setf (mistty--prompt-right-key prompt) val)
                      (mistty-log "Updated %s prompt #%s [%s-%s] :right-key %S"
                                  (mistty--prompt-source prompt)
-                                 (mistty--prompt-input-id prompt)
+                                 (mistty--prompt-id prompt)
                                  (mistty--prompt-start prompt)
                                  (mistty--prompt-end prompt)
                                  val))))
@@ -1047,7 +1048,9 @@ fullscreen mode."
         vterm 'release 1 [] x y)))))
 
 (cl-defmethod mistty--term-start-regexp-prompt ((term mistty--term-alacritty) start)
-  "Start a regexp prompt for TERM at START and make it current."
+  "Start a regexp prompt for TERM at START and make it current.
+
+Return the prompt's input id."
   (mistty-alacritty-vt-start-regexp-prompt (mistty--term-alacritty-vterm term) start))
 
 (cl-defmethod mistty--term-end-regexp-prompt ((term mistty--term-alacritty))

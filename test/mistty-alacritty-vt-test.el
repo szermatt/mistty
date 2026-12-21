@@ -1714,7 +1714,7 @@
      #'ignore)
     ;; Secondary prompt stays part of the initial prompt and does not
     ;; overwrite :user-input-start.
-    (should (equal '((start-prompt osc133 0 nil)
+    (should (equal '((start-prompt 1 osc133 0 nil)
                      (update-prompt :user-input-start (0 . 2)))
                    (mistty-alacritty-vt-collect-changes term)))
     (ert-with-test-buffer ()
@@ -2178,7 +2178,7 @@
     (mistty-alacritty-vt-process-bytes vterm "Baa, baa, black sheep\r\n" #'ignore)
     (mistty-alacritty-vt-process-bytes vterm "\e]133;A\a$ \e]133;B\acmd\r\n\e]133;C\a" #'ignore)
     (mistty-alacritty-vt-process-bytes vterm "have you any wool?\ecreset." #'ignore)
-    (should (equal '((start-prompt osc133 1 nil)
+    (should (equal '((start-prompt 1 osc133 1 nil)
                      (update-prompt :user-input-start (1 . 2))
                      (end-prompt 2)
                      (clear-scrollback . 2)

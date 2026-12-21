@@ -1826,7 +1826,7 @@ Also updates prompt and point."
                (mistty--maybe-move-sync-mark (mistty--prompt-end prompt)))
       (mistty-log "Closing %s prompt #%s [%s-%s]"
                   (mistty--prompt-source prompt)
-                  (mistty--prompt-input-id prompt)
+                  (mistty--prompt-id prompt)
                   (mistty--prompt-start prompt)
                   (mistty--prompt-end prompt)
                   scrolline)))
@@ -1844,7 +1844,7 @@ Also updates prompt and point."
                  (> (mistty-cursor) prompt-beg))
         (mistty-log "Realized %s prompt #%s [%s-] @%s"
                     (mistty--prompt-source prompt)
-                    (mistty--prompt-input-id prompt)
+                    (mistty--prompt-id prompt)
                     (mistty--prompt-start prompt)
                     prompt-beg)
         (mistty--maybe-stop-keeping-markers)
@@ -1855,7 +1855,7 @@ Also updates prompt and point."
         (when (and (null (mistty--prompt-movement-type prompt))
                    (mistty--check-can-move-vertically-regexps))
           (mistty-log "Can move vertically ON for prompt #%s"
-                      (mistty--prompt-input-id prompt))
+                      (mistty--prompt-id prompt))
           (setf (mistty--prompt-movement-type prompt) 'vertical))
         (setq update-secondary-mode t
               prompt-opened t))
@@ -2170,9 +2170,9 @@ SCROLLINE is a scrolline that's currently visible on the terminal."
       (if (and (mistty--prompt-realized p)
                (not (mistty--prompt-end p)))
           (mistty-log "Keep prompt #%s"
-                      (mistty--prompt-input-id p))
+                      (mistty--prompt-id p))
       (mistty-log "Deactivate prompt #%s"
-                  (mistty--prompt-input-id p))
+                  (mistty--prompt-id p))
       (mistty--set-prompt mistty--prompt-cell nil)
       (mistty--maybe-stop-keeping-markers)
       (mistty--update-secondary-mode)))
@@ -2222,7 +2222,7 @@ Returns the list of closed realized prompts, in chronological order."
           (when (> prompt-end prompt-beg)
             (mistty-log "End %s prompt #%s %S Mark input range: [%s-%s]/[%s-%s]"
                         (mistty--prompt-source prompt)
-                        (mistty--prompt-input-id prompt)
+                        (mistty--prompt-id prompt)
                         (mistty--prompt-cmdline prompt)
                         (mistty--prompt-start prompt)
                         (mistty--prompt-end prompt)
@@ -2238,7 +2238,7 @@ Returns the list of closed realized prompts, in chronological order."
             (mistty--term-mark-ended-prompt mistty--term prompt prompt-beg)
             (put-text-property
              prompt-beg prompt-end
-             'mistty-input-id (mistty--prompt-input-id prompt))
+             'mistty-input-id (mistty--prompt-id prompt))
             (when-let* ((cmdline (mistty--prompt-cmdline prompt)))
               (put-text-property
                prompt-beg prompt-end
@@ -4043,20 +4043,21 @@ can later be created with `mistty--realize-possible-prompt'."
   (when (and (not (mistty--get-prompt mistty--prompt-cell))
              (mistty--maybe-move-sync-mark
               (mistty--prompt-start prompt)))
-    (mistty--term-start-regexp-prompt
-     mistty--term (mistty--prompt-start prompt))
-    (mistty--set-prompt mistty--prompt-cell prompt)
-    (setf (mistty--prompt-realized prompt) t)
-    (mistty--maybe-stop-keeping-markers)
-    (mistty-log "Realized %s prompt #%s [%s-] @%s"
-                (mistty--prompt-source prompt)
-                (mistty--prompt-input-id prompt)
-                (mistty--prompt-start prompt)
-                (marker-position mistty-sync-marker))
+    (when-let* ((id (mistty--term-start-regexp-prompt
+                     mistty--term (mistty--prompt-start prompt))))
+      (setf (mistty--prompt-id prompt) id)
+      (mistty--set-prompt mistty--prompt-cell prompt)
+      (setf (mistty--prompt-realized prompt) t)
+      (mistty--maybe-stop-keeping-markers)
+      (mistty-log "Realized %s prompt #%s [%s-] @%s"
+                  (mistty--prompt-source prompt)
+                  (mistty--prompt-id prompt)
+                  (mistty--prompt-start prompt)
+                  (marker-position mistty-sync-marker))
 
-    (mistty--update-secondary-mode)
-    (mistty--run-hook-at (marker-position mistty-sync-marker)
-                         mistty-prompt-opened-hook)))
+      (mistty--update-secondary-mode)
+      (mistty--run-hook-at (marker-position mistty-sync-marker)
+                           mistty-prompt-opened-hook))))
 
 (defun mistty--prompt-contains-pos (prompt pos)
   "Return non-nil if POS is inside PROMPT."

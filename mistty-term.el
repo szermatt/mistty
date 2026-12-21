@@ -215,8 +215,9 @@ fullscreen mode."
   nil)
 
 (cl-defgeneric mistty--term-start-regexp-prompt (_term _start)
-  "Start a regexp prompt for TERM at START and make it current."
-  nil)
+  "Start a regexp prompt for TERM at START and make it current.
+
+Return the prompt's input id or nil if no prompt could be created.")
 
 (cl-defgeneric mistty--term-end-regexp-prompt (_term)
   "End the current regexp prompt for TERM, if any."

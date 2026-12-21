@@ -675,7 +675,7 @@ mod tests {
     use crate::vterm::prompt::PromptSource;
 
     fn prompt(start: usize, end: Option<usize>) -> Prompt {
-        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline::from(start));
+        let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline::from(start));
         prompt.end = end.map(Scrolline);
 
         prompt

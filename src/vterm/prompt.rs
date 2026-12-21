@@ -33,10 +33,10 @@ emacs::use_symbols! {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PromptChange {
     /// Report a new prompt start. Existing prompt is archived.
-    Start(PromptSource, Scrolline),
+    Start(i32, PromptSource, Scrolline),
 
     /// Report a prompt start. Existing prompt is replaced.
-    StartOrReplace(PromptSource, Scrolline),
+    StartOrReplace(i32, PromptSource, Scrolline),
 
     /// End the current prompt, identified by its id.
     End(Scrolline),
@@ -161,11 +161,11 @@ impl<'e> IntoLisp<'e> for MovementType {
 impl<'e> IntoLisp<'e> for PromptChange {
     fn into_lisp(self, env: &'e emacs::Env) -> Result<Value<'e>> {
         match self {
-            PromptChange::Start(source, start) => {
-                env.list((start_prompt_sym, source, start, false))
+            PromptChange::Start(id, source, start) => {
+                env.list((start_prompt_sym, id, source, start, false))
             }
-            PromptChange::StartOrReplace(source, start) => {
-                env.list((start_prompt_sym, source, start, true))
+            PromptChange::StartOrReplace(id, source, start) => {
+                env.list((start_prompt_sym, id, source, start, true))
             }
             PromptChange::End(end) => env.list((end_prompt_sym, end)),
             PromptChange::Update(opts) => env.cons(update_prompt_sym, opts),
@@ -197,6 +197,7 @@ impl<'e> IntoLisp<'e> for PromptSource {
 /// Keep track of the current prompt.
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Prompt {
+    pub(crate) id: i32,
     pub(crate) start: Scrolline,
     pub(crate) end: Option<Scrolline>,
     pub(crate) source: PromptSource,
@@ -209,8 +210,9 @@ pub(crate) struct Prompt {
 }
 
 impl Prompt {
-    pub(crate) fn new(source: PromptSource, start: Scrolline) -> Self {
+    pub(crate) fn new(id: i32, source: PromptSource, start: Scrolline) -> Self {
         Prompt {
+            id,
             source,
             start,
             end: None,
@@ -274,6 +276,11 @@ pub(crate) struct PromptTracker {
     /// Scrolline at which the last PROMPT_SP hack was seen. This is
     /// the line below the one PROMPT_SP sign would be seen.
     last_prompt_sp: Scrolline,
+
+    /// Last number assigned as input-id for a prompt.
+    ///
+    /// Ids should be allocated using [PromptTracker::next_prompt_id].
+    last_input_id: i32,
 }
 
 impl PromptTracker {
@@ -282,6 +289,7 @@ impl PromptTracker {
             stack: VecDeque::new(),
             spaces: None,
             last_prompt_sp: Scrolline(0),
+            last_input_id: 0,
         }
     }
 
@@ -333,15 +341,16 @@ impl PromptTracker {
     /// if a prompt was created.
     ///
     /// The change is *not* recorded in [ChangeCollector].
-    pub(super) fn start_regexp_prompt(&mut self, start: Scrolline) -> Option<Scrolline> {
+    pub(super) fn start_regexp_prompt(&mut self, start: Scrolline) -> Option<(i32, Scrolline)> {
         if self.has_active() {
             return None;
         }
 
+        let id = self.next_prompt_id();
         self.stack
-            .push_back(Prompt::new(PromptSource::Regexp, start));
+            .push_back(Prompt::new(id, PromptSource::Regexp, start));
 
-        Some(start)
+        Some((id, start))
     }
 
     /// End a regexp prompt, returning `Some(end)` if an active regexp
@@ -670,6 +679,7 @@ impl PromptTracker {
         if screen.mode().contains(TermMode::ALT_SCREEN) {
             return None;
         }
+
         let end = screen.scrolline_at_cursor();
         self.end_prompt(PromptSource::Osc133, end, changes)
     }
@@ -683,8 +693,9 @@ impl PromptTracker {
         match self.stack.back_mut().filter(|p| !p.is_ended()) {
             None => {
                 // Create new
-                self.stack.push_back(Prompt::new(source, start));
-                changes.record(VTermChange::Prompt(PromptChange::Start(source, start)));
+                let id = self.next_prompt_id();
+                self.stack.push_back(Prompt::new(id, source, start));
+                changes.record(VTermChange::Prompt(PromptChange::Start(id, source, start)));
                 Some(start)
             }
             Some(current) if current.source < source => {
@@ -692,7 +703,7 @@ impl PromptTracker {
                 current.source = source;
                 current.start = start;
                 changes.record(VTermChange::Prompt(PromptChange::StartOrReplace(
-                    source, start,
+                    current.id, source, start,
                 )));
                 None
             }
@@ -701,8 +712,9 @@ impl PromptTracker {
                 current.end = Some(start);
                 changes.record(VTermChange::Prompt(PromptChange::End(start)));
 
-                self.stack.push_back(Prompt::new(source, start));
-                changes.record(VTermChange::Prompt(PromptChange::Start(source, start)));
+                let id = self.next_prompt_id();
+                self.stack.push_back(Prompt::new(id, source, start));
+                changes.record(VTermChange::Prompt(PromptChange::Start(id, source, start)));
                 Some(start)
             }
             _ => None, // Ignore
@@ -737,6 +749,18 @@ impl PromptTracker {
         }
 
         None
+    }
+
+    /// Allocate a new ID for a prompt.
+    fn next_prompt_id(&mut self) -> i32 {
+        let mut id = self.last_input_id + 1;
+        if id >= 1 << 29 {
+            // roll-over
+            id = 0;
+        }
+        self.last_input_id = id;
+
+        id
     }
 }
 
@@ -826,11 +850,13 @@ mod tests {
             vec![
                 VTermChange::BracketedPaste(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Start(
+                    2,
                     PromptSource::BracketedPaste,
                     Scrolline(2)
                 )),
@@ -860,11 +886,13 @@ mod tests {
             vec![
                 VTermChange::BracketedPaste(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Start(
+                    2,
                     PromptSource::BracketedPaste,
                     Scrolline(2)
                 )),
@@ -903,11 +931,13 @@ mod tests {
             vec![
                 VTermChange::BracketedPaste(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::End(Scrolline(2))),
                 VTermChange::Prompt(PromptChange::Start(
+                    2,
                     PromptSource::BracketedPaste,
                     Scrolline(3)
                 )),
@@ -942,11 +972,13 @@ mod tests {
             vec![
                 VTermChange::BracketedPaste(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Start(
+                    2,
                     PromptSource::BracketedPaste,
                     Scrolline(2)
                 )),
@@ -970,6 +1002,7 @@ mod tests {
         assert_eq!(
             vec![
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
@@ -992,6 +1025,7 @@ mod tests {
             vec![
                 VTermChange::Fullscreen(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(3)
                 )),
@@ -1017,6 +1051,7 @@ mod tests {
             vec![
                 VTermChange::Fullscreen(true),
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
@@ -1044,14 +1079,14 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(2))),
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(2))),
+                VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(2))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(2), Column(2))),
                     ..PromptOptions::default()
@@ -1080,7 +1115,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
                     ..PromptOptions::default()
@@ -1102,13 +1137,13 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
                     ..PromptOptions::default()
@@ -1137,7 +1172,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
                     ..PromptOptions::default()
@@ -1162,10 +1197,12 @@ mod tests {
         assert_eq!(
             vec![
                 VTermChange::Prompt(PromptChange::Start(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::StartOrReplace(
+                    1,
                     PromptSource::Osc133,
                     Scrolline(1)
                 )),
@@ -1205,7 +1242,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Click),
                     ..PromptOptions::default()
@@ -1295,7 +1332,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Multiline),
                     left_key: Some("\x1b[1;1u".to_string()),
@@ -1327,7 +1364,7 @@ mod tests {
         );
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Line),
                     ..PromptOptions::default()
@@ -1353,7 +1390,7 @@ mod tests {
         );
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Multiline),
                     ..PromptOptions::default()
@@ -1370,7 +1407,7 @@ mod tests {
         fixture.process_bytes(b"\r\n\x1b]133;A;cl=v\x07$ ");
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Vertical),
                     ..PromptOptions::default()
@@ -1387,7 +1424,7 @@ mod tests {
         fixture.process_bytes(b"\r\n\x1b]133;A;cl=w\x07$ ");
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     movement_type: Some(MovementType::Vertical),
                     ..PromptOptions::default()
@@ -1458,7 +1495,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1485,7 +1522,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1515,7 +1552,7 @@ mod tests {
         fixture.process_bytes(b"\x1b]133;C;cmdline_url=%FF\x07");
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1537,7 +1574,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1563,7 +1600,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1586,7 +1623,7 @@ mod tests {
 
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1616,7 +1653,7 @@ mod tests {
         fixture.process_bytes(b"\x1b]133;C;cmdline=$'\\377'\x07");
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
                     ..PromptOptions::default()
@@ -1631,7 +1668,7 @@ mod tests {
         fixture.process_bytes(b"\x1b]133;C;cmdline=$'unterminated\x07");
         assert_eq!(
             vec![
-                VTermChange::Prompt(PromptChange::Start(PromptSource::Osc133, Scrolline(1))),
+                VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
                     user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
                     ..PromptOptions::default()
@@ -1648,7 +1685,7 @@ mod tests {
 
         assert_eq!(None, fixture.vterm.current_prompt());
 
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(5)));
+        assert_eq!(Some(1), fixture.vterm.start_regexp_prompt(Scrolline(5)));
         let current = fixture
             .vterm
             .current_prompt()
@@ -1661,7 +1698,7 @@ mod tests {
         );
 
         // Ignore start_regexp_prompt if there already is one.
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(6)));
+        assert_eq!(None, fixture.vterm.start_regexp_prompt(Scrolline(6)));
         assert_eq!(fixture.vterm.current_prompt().unwrap().start, Scrolline(5));
 
         fixture.vterm.end_regexp_prompt();
@@ -1678,7 +1715,7 @@ mod tests {
             fixture.vterm.collect_changes().unwrap()
         );
 
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(10)));
+        assert_eq!(Some(2), fixture.vterm.start_regexp_prompt(Scrolline(10)));
         let current = fixture.vterm.current_prompt().unwrap();
         assert!(current.is_active());
         assert_eq!(current.start, Scrolline(10));
@@ -1706,6 +1743,7 @@ mod tests {
         );
         assert_eq!(
             vec![VTermChange::Prompt(PromptChange::Start(
+                1,
                 PromptSource::Osc133,
                 Scrolline(1)
             ))],
@@ -1766,6 +1804,7 @@ mod tests {
         );
         assert_eq!(
             vec![VTermChange::Prompt(PromptChange::Start(
+                1,
                 PromptSource::Osc133,
                 Scrolline(0)
             ))],
@@ -1794,17 +1833,17 @@ mod tests {
     fn start_regexp_prompt_fails_when_prompt_active() {
         let mut fixture = Fixture::setup(20, 10);
         fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07");
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(None, fixture.vterm.start_regexp_prompt(Scrolline(0)));
 
         let mut fixture = Fixture::setup(20, 10);
         fixture.process_bytes(b"\x1b[?2004h$ ");
-        assert!(!fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(None, fixture.vterm.start_regexp_prompt(Scrolline(0)));
     }
 
     #[test]
     fn detect_osc133_overwrites_regexp_prompt() {
         let mut fixture = Fixture::setup(20, 10);
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(Some(1), fixture.vterm.start_regexp_prompt(Scrolline(0)));
         assert_eq!(
             Vec::<VTermChange>::new(),
             fixture.vterm.collect_changes().unwrap()
@@ -1814,6 +1853,7 @@ mod tests {
         assert_eq!(
             vec![
                 VTermChange::Prompt(PromptChange::StartOrReplace(
+                    1,
                     PromptSource::Osc133,
                     Scrolline(0)
                 )),
@@ -1839,7 +1879,7 @@ mod tests {
     #[test]
     fn detect_bracketed_paste_overwrites_regexp_prompt() {
         let mut fixture = Fixture::setup(20, 10);
-        assert!(fixture.vterm.start_regexp_prompt(Scrolline(0)));
+        assert_eq!(Some(1), fixture.vterm.start_regexp_prompt(Scrolline(0)));
         assert_eq!(
             Vec::<VTermChange>::new(),
             fixture.vterm.collect_changes().unwrap()
@@ -1850,6 +1890,7 @@ mod tests {
             vec![
                 VTermChange::BracketedPaste(true),
                 VTermChange::Prompt(PromptChange::StartOrReplace(
+                    1,
                     PromptSource::BracketedPaste,
                     Scrolline(0)
                 )),
@@ -1995,7 +2036,7 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_ended_prompt() {
-        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(2));
         prompt.end = Some(Scrolline(5));
 
         assert!(!prompt.contains(Scrolline(1)));
@@ -2006,7 +2047,7 @@ mod tests {
 
     #[test]
     fn prompt_ends_for_ended_prompt() {
-        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(2));
         prompt.end = Some(Scrolline(5));
 
         assert!(!prompt.ends_before(Scrolline(4)));
@@ -2016,7 +2057,7 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_active_prompt() {
-        let prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        let prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(2));
 
         assert!(!prompt.contains(Scrolline(1)));
         assert!(prompt.contains(Scrolline(2)));
@@ -2025,7 +2066,7 @@ mod tests {
 
     #[test]
     fn prompt_ends_before_for_active_prompt() {
-        let prompt = Prompt::new(PromptSource::Osc133, Scrolline(2));
+        let prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(2));
 
         assert!(!prompt.ends_before(Scrolline(0)));
         assert!(!prompt.ends_before(Scrolline(100)));
@@ -2033,7 +2074,7 @@ mod tests {
 
     #[test]
     fn prompt_contains_for_empty_prompt() {
-        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(3));
+        let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(3));
         prompt.end = Some(Scrolline(3));
 
         assert!(!prompt.contains(Scrolline(2)));
@@ -2043,10 +2084,41 @@ mod tests {
 
     #[test]
     fn prompt_ends_before_for_empty_prompt() {
-        let mut prompt = Prompt::new(PromptSource::Osc133, Scrolline(3));
+        let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline(3));
         prompt.end = Some(Scrolline(3));
 
         assert!(!prompt.ends_before(Scrolline(2)));
         assert!(prompt.ends_before(Scrolline(3)));
+    }
+
+    #[test]
+    fn command_finished_ends_active_prompt() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(b"\x1b]133;A\x07$ \x1b]133;B\x07\r\n\x1b]133;D;0\x07");
+
+        assert_eq!(
+            vec![
+                VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
+                VTermChange::Prompt(PromptChange::Update(PromptOptions {
+                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    ..PromptOptions::default()
+                })),
+                VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(1))),
+                VTermChange::Prompt(PromptChange::End(Scrolline(1))),
+            ],
+            fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn next_prompt_id_rollover() {
+        let mut tracker = PromptTracker::new();
+        assert_eq!(1, tracker.next_prompt_id());
+        assert_eq!(2, tracker.next_prompt_id());
+
+        tracker.last_input_id = (1 << 29) - 2;
+        assert_eq!((1 << 29) - 1, tracker.next_prompt_id());
+        assert_eq!(0, tracker.next_prompt_id());
+        assert_eq!(1, tracker.next_prompt_id());
     }
 }

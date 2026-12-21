@@ -1,7 +1,7 @@
 mod properties;
 
 use crate::gridext::{CellExt, RowExt};
-use crate::render::properties::{PropertyTracker, ToggleProperty};
+use crate::render::properties::{PropertyTracker, RenderProperty};
 use crate::span::{Span, SpanTree};
 use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::prompt::Prompt;
@@ -39,7 +39,7 @@ fn write_scrollback<'a>(
     iter: impl Iterator<Item = (RenderContext<'a>, Line, &'a Row<Cell>)>,
 ) -> Result<usize> {
     let origin = BufferPos::point(env)?;
-    let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_SCROLLBACK);
+    let mut tracker = PropertyTracker::new(origin);
     let mut as_string = String::with_capacity(
         screen.main_grid().history_size() * (screen.main_grid().last_column().0 * 2 + 1),
     );
@@ -303,7 +303,7 @@ impl<'a> Render<'a> {
         let grid = self.screen.grid();
         let cursor_point = grid.cursor.point;
         let origin = BufferPos::point(env)?;
-        let mut tracker = PropertyTracker::new(origin, ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(origin);
         let mut as_string = String::new();
         // TODO: estimate string size to avoid reallocation? use something else than a string?
         let mut pos = origin;
@@ -399,37 +399,37 @@ fn detect_prompt_spans(
 
         // Right prompt: extend to blank space befor it if defined,
         // otherwise detect.
-        if let Some(span) = line_spans.find_by_value(&ToggleProperty::RightPrompt) {
+        if let Some(span) = line_spans.find_by_value(&RenderProperty::RightPrompt) {
             if let Some(blank_start) = blank_before(row, *span.start()) {
-                line_spans.remove(&span, &ToggleProperty::RightPrompt);
+                line_spans.remove(&span, &RenderProperty::RightPrompt);
                 line_spans.insert(
                     Span::new(blank_start, span.end().map(|c| *c)),
-                    ToggleProperty::RightPrompt,
+                    RenderProperty::RightPrompt,
                 );
             }
         } else if user_input.is_none_or(|sp| ctx.sp.line == sp.line)
             && let Some(start) = detect_right_prompt(row)
         {
-            line_spans.insert(Span::closed(start, end_col), ToggleProperty::RightPrompt);
+            line_spans.insert(Span::closed(start, end_col), RenderProperty::RightPrompt);
         }
 
         // Detect indent on the lines below user input
         if ctx.sp.line > prompt.start
             && user_input.is_none_or(|sp| ctx.sp.line > sp.line)
-            && !line_spans.contains_value(&ToggleProperty::RightPrompt)
-            && !line_spans.contains_value(&ToggleProperty::ContinuePrompt)
+            && !line_spans.contains_value(&RenderProperty::RightPrompt)
+            && !line_spans.contains_value(&RenderProperty::ContinuePrompt)
             && let first_written = first_written_cell(row, end_col).unwrap_or(end_col)
             && first_written > Column(0)
         {
             line_spans.insert(
                 Span::closed(Column(0), first_written),
-                ToggleProperty::Indent,
+                RenderProperty::Indent,
             );
         }
     }
 
     for (span, prop) in line_spans.range(&Span::closed(Column(0), end_col)) {
-        tracker.add_col_span(line, span, *prop);
+        tracker.add_col_span(line, span, prop.clone());
     }
 }
 
@@ -504,11 +504,11 @@ fn last_written_line(grid: &Grid<Cell>) -> Option<Line> {
 struct RenderContext<'a> {
     sp: ScrollPoint,
     prompt: Option<&'a Prompt>,
-    spans: Rc<OnceCell<SpanTree<ScrollPoint, ToggleProperty>>>,
+    spans: Rc<OnceCell<SpanTree<ScrollPoint, RenderProperty>>>,
 }
 
 impl<'a> RenderContext<'a> {
-    fn spans(&self) -> &SpanTree<ScrollPoint, ToggleProperty> {
+    fn spans(&self) -> &SpanTree<ScrollPoint, RenderProperty> {
         self.spans.get_or_init(|| {
             let mut spans = SpanTree::new();
 
@@ -516,14 +516,14 @@ impl<'a> RenderContext<'a> {
                 if let Some(point) = &prompt.options.user_input_start {
                     spans.insert(
                         Span::closed(point.at_bol(), point.clone()),
-                        ToggleProperty::Prompt,
+                        RenderProperty::Prompt,
                     );
                 }
 
                 if let Some(point) = &prompt.right {
                     spans.insert(
                         Span::closed(point.clone(), ScrollPoint::bol(point.line + 1)),
-                        ToggleProperty::RightPrompt,
+                        RenderProperty::RightPrompt,
                     );
                 }
 
@@ -536,7 +536,7 @@ impl<'a> RenderContext<'a> {
                                 ScrollPoint::bol(cprompt.line),
                                 ScrollPoint::new(cprompt.line, end),
                             ),
-                            ToggleProperty::ContinuePrompt,
+                            RenderProperty::ContinuePrompt,
                         );
                     }
                 }
@@ -580,8 +580,8 @@ struct RenderContextIterator<'p, I1, I2> {
     line_iter: I1,
     prompt_iter: I2,
     current_prompt: Option<&'p Prompt>,
-    current_spans: Option<Rc<OnceCell<SpanTree<ScrollPoint, ToggleProperty>>>>,
-    empty_spans: Rc<OnceCell<SpanTree<ScrollPoint, ToggleProperty>>>,
+    current_spans: Option<Rc<OnceCell<SpanTree<ScrollPoint, RenderProperty>>>>,
+    empty_spans: Rc<OnceCell<SpanTree<ScrollPoint, RenderProperty>>>,
 }
 
 impl<'r, 'p, I1, I2> Iterator for RenderContextIterator<'p, I1, I2>
@@ -946,7 +946,7 @@ mod tests {
             .range(&Span::open(ScrollPoint::bol(Scrolline(0))))
             .collect();
 
-        assert_eq!(Vec::<(Span<ScrollPoint>, &ToggleProperty)>::new(), spans);
+        assert_eq!(Vec::<(Span<ScrollPoint>, &RenderProperty)>::new(), spans);
     }
 
     #[test]
@@ -963,7 +963,7 @@ mod tests {
             .range(&Span::open(ScrollPoint::bol(Scrolline(0))))
             .collect();
 
-        assert_eq!(Vec::<(Span<ScrollPoint>, &ToggleProperty)>::new(), spans);
+        assert_eq!(Vec::<(Span<ScrollPoint>, &RenderProperty)>::new(), spans);
     }
 
     #[test]
@@ -992,7 +992,7 @@ mod tests {
                     ScrollPoint::new(Scrolline(2), Column(0)),
                     ScrollPoint::new(Scrolline(2), Column(4)),
                 ),
-                &ToggleProperty::Prompt,
+                &RenderProperty::Prompt,
             )],
             spans
         );
@@ -1030,7 +1030,7 @@ mod tests {
                     ScrollPoint::new(Scrolline(0), Column(0)),
                     ScrollPoint::new(Scrolline(0), Column(2)),
                 ),
-                &ToggleProperty::Prompt,
+                &RenderProperty::Prompt,
             )],
             spans0
         );
@@ -1040,7 +1040,7 @@ mod tests {
                     ScrollPoint::new(Scrolline(1), Column(0)),
                     ScrollPoint::new(Scrolline(1), Column(5)),
                 ),
-                &ToggleProperty::Prompt,
+                &RenderProperty::Prompt,
             )],
             spans1
         );
@@ -1071,7 +1071,7 @@ mod tests {
                     ScrollPoint::new(Scrolline(1), Column(6)),
                     ScrollPoint::new(Scrolline(2), Column(0)),
                 ),
-                &ToggleProperty::RightPrompt,
+                &RenderProperty::RightPrompt,
             )],
             spans
         );

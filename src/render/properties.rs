@@ -48,7 +48,7 @@ pub(super) enum RenderProperty {
 
     Link(Hyperlink),
 
-    /// Properties that are either on or off, [Cell::flags].
+    /// Properties that are either on or off, linked to [Cell::flags].
     Toggle(ToggleProperty),
 
     /// Create a space wide enough to align to the given column.
@@ -59,15 +59,6 @@ pub(super) enum RenderProperty {
     /// Identifies newlines added to split lines longer than the width
     /// of the terminal. This is set on the newline characters.
     Wrapline,
-}
-
-/// Boolean properties, that are either on or off [Cell::flags].
-#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
-pub(super) enum ToggleProperty {
-    Inverse,
-    Bold,
-    Italic,
-    Underline,
 
     /// Skipped spaces at the beginning of a line.
     Indent,
@@ -82,32 +73,28 @@ pub(super) enum ToggleProperty {
     ContinuePrompt,
 }
 
+/// Boolean properties, that are either on or off [Cell::flags].
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+pub(super) enum ToggleProperty {
+    Inverse,
+    Bold,
+    Italic,
+    Underline,
+}
+const ALL_TOGGLE_PROPERTIES: &[ToggleProperty] = &[
+    ToggleProperty::Inverse,
+    ToggleProperty::Bold,
+    ToggleProperty::Italic,
+    ToggleProperty::Underline,
+];
+
 impl ToggleProperty {
-    /// Set of properties relevant when rendering the terminal area.
-    pub(super) const ON_TERMINAL: &[ToggleProperty] = &[
-        ToggleProperty::Inverse,
-        ToggleProperty::Bold,
-        ToggleProperty::Italic,
-        ToggleProperty::Underline,
-    ];
-
-    /// Set of properties relevant when writing in the scrollback area.
-    pub(super) const ON_SCROLLBACK: &[ToggleProperty] = &[
-        ToggleProperty::Inverse,
-        ToggleProperty::Bold,
-        ToggleProperty::Italic,
-        ToggleProperty::Underline,
-    ];
-
-    fn is_set(&self, flags: Flags) -> Option<bool> {
+    fn is_set(&self, flags: Flags) -> bool {
         match self {
-            ToggleProperty::Inverse => Some(flags.intersects(Flags::INVERSE)),
-            ToggleProperty::Bold => Some(flags.intersects(Flags::BOLD)),
-            ToggleProperty::Italic => Some(flags.intersects(Flags::ITALIC)),
-            ToggleProperty::Underline => Some(flags.intersects(Flags::UNDERLINE)),
-
-            // Other properties are not mapped to a flag.
-            _ => None,
+            ToggleProperty::Inverse => flags.intersects(Flags::INVERSE),
+            ToggleProperty::Bold => flags.intersects(Flags::BOLD),
+            ToggleProperty::Italic => flags.intersects(Flags::ITALIC),
+            ToggleProperty::Underline => flags.intersects(Flags::UNDERLINE),
         }
     }
 }
@@ -116,7 +103,6 @@ impl ToggleProperty {
 pub(super) struct PropertyTracker {
     fg: (Color, BufferPos),
     bg: (Color, BufferPos),
-    toggles: &'static [ToggleProperty],
     toggle_map: HashMap<ToggleProperty, BufferPos>,
     hyperlink: Option<(Hyperlink, BufferPos)>,
 
@@ -130,13 +116,12 @@ pub(super) struct PropertyTracker {
 }
 
 impl PropertyTracker {
-    pub(super) fn new(origin: BufferPos, toggles: &'static [ToggleProperty]) -> Self {
+    pub(super) fn new(origin: BufferPos) -> Self {
         Self {
             fg: (Color::Named(NamedColor::Foreground), origin),
             bg: (Color::Named(NamedColor::Background), origin),
             hyperlink: None,
             toggle_map: HashMap::new(),
-            toggles,
             by_point: SpanTranslator::new(),
             by_pos: vec![],
         }
@@ -147,13 +132,11 @@ impl PropertyTracker {
         &mut self,
         line: Line,
         span: Span<Column>,
-        property: ToggleProperty,
+        property: RenderProperty,
     ) {
         if !span.is_empty() {
-            self.by_point.add(
-                span.map(|c| Point::new(line, *c)),
-                RenderProperty::Toggle(property),
-            );
+            self.by_point
+                .add(span.map(|c| Point::new(line, *c)), property);
         }
     }
 
@@ -168,10 +151,8 @@ impl PropertyTracker {
         self.set_link(pos, cell.hyperlink());
 
         let flags = cell.flags;
-        for toggle in self.toggles {
-            if let Some(val) = toggle.is_set(flags) {
-                self.set_toggle(pos, *toggle, val);
-            }
+        for toggle in ALL_TOGGLE_PROPERTIES {
+            self.set_toggle(pos, *toggle, toggle.is_set(flags));
         }
         self.by_point.provide_mapping(&point, &pos);
     }
@@ -397,25 +378,25 @@ fn set_text_property(
                 (start, end, category_sym, category_wrapline),
             )?;
         }
-        RenderProperty::Toggle(ToggleProperty::Indent) => {
+        RenderProperty::Indent => {
             env.call(
                 put_text_property,
                 (start, end, category_sym, category_indent),
             )?;
         }
-        RenderProperty::Toggle(ToggleProperty::Prompt) => {
+        RenderProperty::Prompt => {
             env.call(
                 put_text_property,
                 (start, end, category_sym, category_prompt),
             )?;
         }
-        RenderProperty::Toggle(ToggleProperty::ContinuePrompt) => {
+        RenderProperty::ContinuePrompt => {
             env.call(
                 put_text_property,
                 (start, end, category_sym, category_continue_prompt),
             )?;
         }
-        RenderProperty::Toggle(ToggleProperty::RightPrompt) => {
+        RenderProperty::RightPrompt => {
             env.call(
                 put_text_property,
                 (start, start + 1, category_sym, category_right_prompt_start),
@@ -475,7 +456,7 @@ mod tests {
 
     #[test]
     fn empty() {
-        let tracker = PropertyTracker::new(BufferPos(10), ToggleProperty::ON_TERMINAL);
+        let tracker = PropertyTracker::new(BufferPos(10));
 
         let spans = tracker.build();
 
@@ -484,7 +465,7 @@ mod tests {
 
     #[test]
     fn fg_at_origin() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_fg(BufferPos(1), RED);
         let spans = tracker.build();
@@ -500,7 +481,7 @@ mod tests {
 
     #[test]
     fn fg_changes() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_fg(BufferPos(5), RED);
         tracker.set_fg(BufferPos(10), BLUE);
@@ -525,7 +506,7 @@ mod tests {
 
     #[test]
     fn fg_same_color() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_fg(BufferPos(5), RED);
         tracker.set_fg(BufferPos(8), RED);
@@ -546,7 +527,7 @@ mod tests {
 
     #[test]
     fn fg_changed_twice_at_same_pos() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_fg(BufferPos(5), RED);
         tracker.set_fg(BufferPos(5), BLUE);
@@ -567,7 +548,7 @@ mod tests {
 
     #[test]
     fn bg_at_origin() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_bg(BufferPos(1), GREEN);
         let spans = tracker.build();
@@ -583,7 +564,7 @@ mod tests {
 
     #[test]
     fn bg_changes() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_bg(BufferPos(3), GREEN);
         tracker.set_bg(BufferPos(7), YELLOW);
@@ -608,7 +589,7 @@ mod tests {
 
     #[test]
     fn bg_same_color() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_bg(BufferPos(3), GREEN);
         tracker.set_bg(BufferPos(6), GREEN);
@@ -629,7 +610,7 @@ mod tests {
 
     #[test]
     fn bg_changed_twice_at_same_pos() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_bg(BufferPos(3), GREEN);
         tracker.set_bg(BufferPos(3), YELLOW);
@@ -650,7 +631,7 @@ mod tests {
 
     #[test]
     fn link_open_at_end() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url = link("https://example.com");
 
         tracker.set_link(BufferPos(5), Some(url.clone()));
@@ -663,7 +644,7 @@ mod tests {
 
     #[test]
     fn link_closed() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url = link("https://example.com");
 
         tracker.set_link(BufferPos(5), Some(url.clone()));
@@ -680,7 +661,7 @@ mod tests {
 
     #[test]
     fn same_link() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url = link("https://example.com");
 
         tracker.set_link(BufferPos(5), Some(url.clone()));
@@ -698,7 +679,7 @@ mod tests {
 
     #[test]
     fn different_links() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url1 = link("https://example.com/1");
         let url2 = link("https://example.com/2");
 
@@ -717,7 +698,7 @@ mod tests {
 
     #[test]
     fn link_cleared_at_same_pos() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_link(BufferPos(5), Some(link("https://example.com")));
         tracker.set_link(BufferPos(5), None);
@@ -728,7 +709,7 @@ mod tests {
 
     #[test]
     fn link_replaced_at_same_pos() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url2 = link("https://example.com/2");
 
         tracker.set_link(BufferPos(5), Some(link("https://example.com/1")));
@@ -742,7 +723,7 @@ mod tests {
 
     #[test]
     fn toggle_set_at_end() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
         let spans = tracker.build();
@@ -757,7 +738,7 @@ mod tests {
 
     #[test]
     fn toggle() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
         tracker.set_toggle(BufferPos(9), ToggleProperty::Bold, false);
@@ -773,7 +754,7 @@ mod tests {
 
     #[test]
     fn toggle_with_redundant_calls() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(2), ToggleProperty::Bold, false);
         tracker.set_toggle(BufferPos(4), ToggleProperty::Bold, true);
@@ -792,7 +773,7 @@ mod tests {
 
     #[test]
     fn toggle_reopened() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(2), ToggleProperty::Italic, true);
         tracker.set_toggle(BufferPos(5), ToggleProperty::Italic, false);
@@ -814,7 +795,7 @@ mod tests {
 
     #[test]
     fn multiple_overlapping_toggles() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(2), ToggleProperty::Bold, true);
         tracker.set_toggle(BufferPos(4), ToggleProperty::Italic, true);
@@ -835,7 +816,7 @@ mod tests {
 
     #[test]
     fn toggle_disabled_at_same_pos() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.set_toggle(BufferPos(5), ToggleProperty::Bold, true);
         tracker.set_toggle(BufferPos(5), ToggleProperty::Bold, false);
@@ -846,7 +827,7 @@ mod tests {
 
     #[test]
     fn add_align_to() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.add_align_to(BufferPos(3), BufferPos(4), Column(5));
         let spans = tracker.build();
@@ -861,7 +842,7 @@ mod tests {
 
     #[test]
     fn add_wrap_line() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
 
         tracker.add_wrap_line(BufferPos(10), BufferPos(11));
         let spans = tracker.build();
@@ -876,12 +857,12 @@ mod tests {
 
     #[test]
     fn add_col_span() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let cell = Cell::default();
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(0), Column(2)),
-            ToggleProperty::Indent,
+            RenderProperty::Indent,
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -892,19 +873,19 @@ mod tests {
         let mut expected = default_spans(BufferPos(1));
         expected.push((
             Span::closed(BufferPos(1), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::Indent),
+            RenderProperty::Indent,
         ));
         assert_spans_eq(expected, spans);
     }
 
     #[test]
     fn add_col_span_translated_using_report_line_end() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let cell = Cell::default();
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(1), Column(3)),
-            ToggleProperty::RightPrompt,
+            RenderProperty::RightPrompt,
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -916,24 +897,24 @@ mod tests {
         let mut expected = default_spans(BufferPos(1));
         expected.push((
             Span::closed(BufferPos(2), BufferPos(4)),
-            RenderProperty::Toggle(ToggleProperty::RightPrompt),
+            RenderProperty::RightPrompt,
         ));
         assert_spans_eq(expected, spans);
     }
 
     #[test]
     fn add_col_span_multiple_lines() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let cell = Cell::default();
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(0), Column(2)),
-            ToggleProperty::Indent,
+            RenderProperty::Indent,
         );
         tracker.add_col_span(
             Line(1),
             Span::closed(Column(1), Column(3)),
-            ToggleProperty::RightPrompt,
+            RenderProperty::RightPrompt,
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -948,23 +929,23 @@ mod tests {
         let mut expected = default_spans(BufferPos(1));
         expected.push((
             Span::closed(BufferPos(1), BufferPos(3)),
-            RenderProperty::Toggle(ToggleProperty::Indent),
+            RenderProperty::Indent,
         ));
         expected.push((
             Span::closed(BufferPos(5), BufferPos(7)),
-            RenderProperty::Toggle(ToggleProperty::RightPrompt),
+            RenderProperty::RightPrompt,
         ));
         assert_spans_eq(expected, spans);
     }
 
     #[test]
     fn add_col_span_collapsing_to_empty_span_is_skipped() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let cell = Cell::default();
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(0), Column(1)),
-            ToggleProperty::Indent,
+            RenderProperty::Indent,
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -977,11 +958,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "Untranslatable")]
     fn add_col_span_untranslatable_panics() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(0), Column(3)),
-            ToggleProperty::Indent,
+            RenderProperty::Indent,
         );
 
         tracker.build();
@@ -989,7 +970,7 @@ mod tests {
 
     #[test]
     fn report_cell() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let url = link("https://example.com");
         let mut styled = Cell::default();
         styled.fg = RED;
@@ -1040,25 +1021,8 @@ mod tests {
     }
 
     #[test]
-    fn report_cell_respects_configured_toggles() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), &[ToggleProperty::Bold]);
-        let mut cell = Cell::default();
-        cell.flags = Flags::BOLD | Flags::ITALIC | Flags::UNDERLINE | Flags::INVERSE;
-
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        let spans = tracker.build();
-
-        let mut expected = default_spans(BufferPos(1));
-        expected.push((
-            Span::open(BufferPos(1)),
-            RenderProperty::Toggle(ToggleProperty::Bold),
-        ));
-        assert_spans_eq(expected, spans);
-    }
-
-    #[test]
     fn report_line_end_with_cell() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let mut styled = Cell::default();
         styled.fg = RED;
         styled.flags = Flags::BOLD;
@@ -1087,7 +1051,7 @@ mod tests {
 
     #[test]
     fn report_line_end_without_cell() {
-        let mut tracker = PropertyTracker::new(BufferPos(1), ToggleProperty::ON_TERMINAL);
+        let mut tracker = PropertyTracker::new(BufferPos(1));
         let mut styled = Cell::default();
         styled.fg = RED;
         styled.flags = Flags::BOLD;
@@ -1107,24 +1071,5 @@ mod tests {
             ],
             spans,
         );
-    }
-
-    #[test]
-    fn report_cell_ignores_non_flag_toggles() {
-        let mut tracker = PropertyTracker::new(
-            BufferPos(1),
-            &[
-                ToggleProperty::Indent,
-                ToggleProperty::Prompt,
-                ToggleProperty::RightPrompt,
-            ],
-        );
-        let mut cell = Cell::default();
-        cell.flags = Flags::all();
-
-        tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
-        let spans = tracker.build();
-
-        assert_spans_eq(default_spans(BufferPos(1)), spans);
     }
 }

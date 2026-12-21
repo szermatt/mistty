@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "alacritty_terminal"
 version = "0.26.0"
-source = "git+https://github.com/szermatt/alacritty.git?branch=mistty#ef599e180e8953ff9f8112a50617ed11ca90ef58"
+source = "git+https://github.com/szermatt/alacritty.git?tag=alacritty_terminal_v0.26.0%2Bmistty_1#ef599e180e8953ff9f8112a50617ed11ca90ef58"
 dependencies = [
  "base64",
  "bitflags",
@@ -583,7 +583,7 @@ checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 [[package]]
 name = "vte"
 version = "0.15.0"
-source = "git+https://github.com/szermatt/vte.git?branch=mistty#5e43bee9043cb1d312d030c020943aab0c5a6a77"
+source = "git+https://github.com/szermatt/vte.git?tag=0.15.0%2Bmistty_2#5e43bee9043cb1d312d030c020943aab0c5a6a77"
 dependencies = [
  "arrayvec",
  "bitflags",

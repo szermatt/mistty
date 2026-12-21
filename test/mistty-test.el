@@ -5617,6 +5617,41 @@ function prompt {
     (should (string-match "^\\$ <> *< right\n *echo bar"
                           (mistty-test-content :show (point)))))
 
+(mistty-deftest mistty-test-hide-right-prompt-while-editing
+    (:type all
+           :shell ((fish mistty-test-fish-right-prompt)
+                   (zsh mistty-test-zsh-right-prompt)))
+  (should-not (invisible-p (mistty-test-pos "< right")))
+
+  (mistty-run-command
+   (insert "echo hello")
+   ;; The right prompt should be invisible while editing
+   (should (invisible-p (mistty-test-pos "< right")))
+   (should-not (invisible-p (mistty-test-pos "echo hello"))))
+
+  ;; The right prompt should be shown again, after a refresh
+  (mistty-wait-for-output :str "echo hello" :cursor-at-end t)
+  (should-not (invisible-p (mistty-test-pos "< right"))))
+
+(mistty-deftest mistty-test-hide-right-prompt-while-editing-multiline
+    (:type all :shell ((fish mistty-test-fish-right-prompt)
+                       (zsh mistty-test-zsh-right-prompt)))
+  (mistty--send-string mistty-proc
+                       (mistty--maybe-bracketed-str "echo foo\necho bar"))
+  (mistty-wait-for-output :regexp " echo foo.*right *\n *echo bar" :cursor-at-end t)
+
+  (mistty-run-command
+   (insert " baz")
+   (should (invisible-p (mistty-test-pos "< right"))))
+  (mistty-wait-for-output :regexp " echo foo.*right *\n *echo bar baz" :cursor-at-end t)
+  (should-not (invisible-p (mistty-test-pos "< right")))
+
+  (mistty-run-command
+   (delete-char -4)
+   (should (invisible-p (mistty-test-pos "< right"))))
+  (mistty-wait-for-output :regexp " echo foo.*right *\n *echo bar" :cursor-at-end t)
+  (should-not (invisible-p (mistty-test-pos "< right"))))
+
 (mistty-deftest mistty-test-accept-process-output ( :type all)
   (mistty-send-text "yes")
   (mistty-send-command)

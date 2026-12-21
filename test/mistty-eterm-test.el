@@ -19,13 +19,18 @@
 (require 'ert)
 (require 'ert-x)
 
+(defun mistty-test--make-eterm-with-prompt (&optional prompt-id)
+  (let ((cell (mistty--make-prompt-cell)))
+    (mistty--set-prompt cell (mistty--make-prompt :id (or prompt-id 1)))
+    (mistty--make-term-eterm :buf (current-buffer) :prompt-cell cell)))
+
 (ert-deftest mistty-test-postprocess-indent-and-end ()
   (ert-with-test-buffer ()
     (insert (concat "$ for i in a b c " (propertize "    " 'mistty-clear t) "\n"))
     (insert (concat (propertize "    " 'mistty-clear t) "echo ok " (propertize "  " 'mistty-clear t) "\n"))
     (insert (concat "end" (propertize "    " 'mistty-clear t)))
 
-    (mistty--term-postprocess (point-min) 80)
+    (mistty--term-postprocess (mistty-test--make-eterm-with-prompt) (point-min) 80)
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'right-prompt))
     (should (equal (concat "$ for i in a b c\n"
@@ -48,7 +53,7 @@
     (insert (concat (propertize "                       " 'mistty-clear t) "\n"))
     (insert (concat "end" (propertize "    " 'mistty-clear t)))
 
-    (mistty--term-postprocess (point-min) 80)
+    (mistty--term-postprocess (mistty-test--make-eterm-with-prompt) (point-min) 80)
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'right-prompt))
     (should (equal (concat "$ for i in a b c\n"
@@ -74,7 +79,7 @@
   (ert-with-test-buffer ()
     (insert (concat "$ echo " (propertize "  " 'mistty-clear t) "ok " (propertize "    " 'mistty-clear t) "\n"))
 
-    (mistty--term-postprocess (point-min) 80)
+    (mistty--term-postprocess (mistty-test--make-eterm-with-prompt) (point-min) 80)
 
     (should (equal "$ echo   ok [    ]"
                    (mistty-test-content :show-property '(mistty-skip trailing))))))
@@ -83,7 +88,7 @@
   (ert-with-test-buffer ()
     (insert (propertize "$ echo foo bar" 'mistty-clear t))
 
-    (mistty--term-postprocess (point-min) 80)
+    (mistty--term-postprocess (mistty-test--make-eterm-with-prompt) (point-min) 80)
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'indent))
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'right-prompt))
@@ -104,12 +109,14 @@
       (should (= (current-column) w))
       (insert "\n")
 
-      (mistty--term-postprocess (point-min) w))
+      (mistty--term-postprocess (mistty-test--make-eterm-with-prompt 42) (point-min) w))
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'indent))
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'trailing))
     (should (string-match "^ left > \\[ + < right \\]$"
-                          (mistty-test-content :show-property '(mistty-skip right-prompt))))))
+                          (mistty-test-content :show-property '(mistty-skip right-prompt))))
+    (should (string-match "^ left > \\[ + < right \\]$"
+                          (mistty-test-content :show-property '(invisible 42))))))
 
 (ert-deftest mistty-test-postprocess-right-prompt-with-tolerance ()
   (ert-with-test-buffer ()
@@ -125,12 +132,14 @@
       (insert right-prompt)
       (insert "\n")
 
-      (mistty--term-postprocess (point-min) w))
+      (mistty--term-postprocess (mistty-test--make-eterm-with-prompt 42) (point-min) w))
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'indent))
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'trailing))
     (should (string-match "^ left > \\[ + < right \\]$"
-                          (mistty-test-content :show-property '(mistty-skip right-prompt))))))
+                          (mistty-test-content :show-property '(mistty-skip right-prompt))))
+    (should (string-match "^ left > \\[ + < right \\]$"
+                          (mistty-test-content :show-property '(invisible 42))))))
 
 (ert-deftest mistty-test-postprocess-empty-right-prompt ()
   (ert-with-test-buffer ()
@@ -145,12 +154,14 @@
       (should (= (current-column) w))
       (insert "\n")
 
-      (mistty--term-postprocess (point-min) w))
+      (mistty--term-postprocess (mistty-test--make-eterm-with-prompt 42) (point-min) w))
 
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'indent))
     (should-not (text-property-any (point-min) (point-max) 'mistty-skip 'trailing))
     (should (string-match "^\\[ + < right \\]$"
-                          (mistty-test-content :show-property '(mistty-skip right-prompt))))))
+                          (mistty-test-content :show-property '(mistty-skip right-prompt))))
+    (should (string-match "^\\[ + < right \\]$"
+                          (mistty-test-content :show-property '(invisible 42))))))
 
 (ert-deftest mistty-register-prompt ()
   (let* ((cell (mistty--make-prompt-cell))

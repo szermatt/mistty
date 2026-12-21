@@ -399,24 +399,25 @@ fn detect_prompt_spans(
 
         // Right prompt: extend to blank space befor it if defined,
         // otherwise detect.
-        if let Some(span) = line_spans.find_by_value(&RenderProperty::RightPrompt) {
+        let right_prompt = RenderProperty::RightPrompt(prompt.id);
+        if let Some(span) = line_spans.find_by_value(&right_prompt) {
             if let Some(blank_start) = blank_before(row, *span.start()) {
-                line_spans.remove(&span, &RenderProperty::RightPrompt);
+                line_spans.remove(&span, &right_prompt);
                 line_spans.insert(
                     Span::new(blank_start, span.end().map(|c| *c)),
-                    RenderProperty::RightPrompt,
+                    right_prompt.clone(),
                 );
             }
         } else if user_input.is_none_or(|sp| ctx.sp.line == sp.line)
             && let Some(start) = detect_right_prompt(row)
         {
-            line_spans.insert(Span::closed(start, end_col), RenderProperty::RightPrompt);
+            line_spans.insert(Span::closed(start, end_col), right_prompt.clone());
         }
 
         // Detect indent on the lines below user input
         if ctx.sp.line > prompt.start
             && user_input.is_none_or(|sp| ctx.sp.line > sp.line)
-            && !line_spans.contains_value(&RenderProperty::RightPrompt)
+            && !line_spans.contains_value(&right_prompt)
             && !line_spans.contains_value(&RenderProperty::ContinuePrompt)
             && let first_written = first_written_cell(row, end_col).unwrap_or(end_col)
             && first_written > Column(0)
@@ -523,7 +524,7 @@ impl<'a> RenderContext<'a> {
                 if let Some(point) = &prompt.right {
                     spans.insert(
                         Span::closed(point.clone(), ScrollPoint::bol(point.line + 1)),
-                        RenderProperty::RightPrompt,
+                        RenderProperty::RightPrompt(prompt.id),
                     );
                 }
 
@@ -1071,7 +1072,7 @@ mod tests {
                     ScrollPoint::new(Scrolline(1), Column(6)),
                     ScrollPoint::new(Scrolline(2), Column(0)),
                 ),
-                &RenderProperty::RightPrompt,
+                &RenderProperty::RightPrompt(1),
             )],
             spans
         );

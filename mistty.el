@@ -815,6 +815,9 @@ This map is active whenever the current buffer is in MisTTY mode."
   ;; fine tracking of mouse events is never useful on a terminal
   (setq-local mouse-fine-grained-tracking nil)
 
+  ;; by default, everything is visible
+  (setq-local buffer-invisibility-spec nil)
+
   (add-hook 'pre-redisplay-functions #'mistty--cursor-skip nil t)
   (add-hook 'activate-mark-hook #'mistty--activate-mark nil t)
   (add-hook 'deactivate-mark-hook #'mistty--deactivate-mark nil t)
@@ -1780,6 +1783,8 @@ Also updates prompt and point."
            (mistty--update-cursor-overlay)
            (unless mistty-fullscreen
              (mistty--post-process-prompts)))))
+      ;; make sure everything is visible
+      (setq-local buffer-invisibility-spec nil)
 
       ;; move point
       (when move-to-cursor
@@ -2615,6 +2620,12 @@ This is meant to be added to `before-change-functions'."
         ;; Since the terminal zone is about to be modified, switch to the
         ;; more expensive version of refresh that conserves markers.
         (setq mistty--refresh-keep-markers t)
+
+        ;; Hide the right prompt of the current prompt, if any is set,
+        ;; so it doesn't look bad as it is moved while editing.
+        (when-let* ((prompt (mistty--active-prompt)))
+          (add-to-invisibility-spec (mistty--prompt-id prompt)))
+
         (unless this-command
           ;; Outside of a command, use an idle timer
           ;; to later on pickup the change and send it

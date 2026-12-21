@@ -495,6 +495,7 @@ REPORT-FOCUS control whether focus changes should be reported."
       (setq-local term-height height)
       (setq-local term-command-function #'mistty--term-command-hook)
       (setq-local scroll-margin 0)
+      (setq-local buffer-invisibility-spec nil)
 
       ;; This makes sure the obsolete option
       ;; term-suppress-hard-newline is not set, as MisTTY relies on
@@ -898,7 +899,7 @@ given TERM."
                       (when mistty--term-changed
                         (text-property-any
                          mistty--term-changed (point-max) 'mistty-updated t))))
-           (mistty--term-postprocess change-start term-width)
+           (mistty--term-postprocess term change-start term-width)
            (remove-text-properties
             change-start (point-max) '(mistty-updated t))
            (setq mistty--term-changed nil)))))))
@@ -1172,8 +1173,10 @@ Known OSC codes are passed down to handlers registered in
        (funcall handler code
                 (decode-coding-string text locale-coding-system t))))))
 
-(defun mistty--term-postprocess (region-start window-width)
+(defun mistty--term-postprocess (term region-start window-width)
   "Set mistty-skip and yank handlers between REGION-START and REGION-END.
+
+TERM is the current `mistty--term-eterm' instance.
 
 WINDOW-WIDTH is used to detect right prompts.
 
@@ -1189,21 +1192,24 @@ detecting regions looking at a complete line."
        region-start (point-max)
        '(mistty-skip nil yank-handler nil mistty-updated nil))
       (goto-char region-start)
-      (while
-          (progn
-            (let ((bol (pos-bol))
-                  (eol (pos-eol)))
-              (when (> eol bol)
-                (unless (mistty--detect-right-prompt bol eol window-width)
-                  (let ((end (mistty--detect-indent bol eol)))
-                    (mistty--detect-trailing-spaces end eol)))))
+      (let ((prompt (mistty--get-prompt
+                     (mistty--term-eterm-prompt-cell term))))
+        (while
+            (progn
+              (let ((bol (pos-bol))
+                    (eol (pos-eol)))
+                (when (> eol bol)
+                  (unless (and prompt (mistty--detect-right-prompt
+                                       prompt bol eol window-width))
+                    (let ((end (mistty--detect-indent bol eol)))
+                      (mistty--detect-trailing-spaces end eol)))))
 
-            ;; process next line?
-            (forward-line 1)
-            (< (point) (point-max)))))))
+              ;; process next line?
+              (forward-line 1)
+              (< (point) (point-max))))))))
 
-(defun mistty--detect-right-prompt (bol eol window-width)
-  "Detect right prompt and return its left position or nil.
+(defun mistty--detect-right-prompt (prompt bol eol window-width)
+  "Detect right prompt for PROMPT and return its left position or nil.
 
 BOL and EOL define the region to look in. WINDOW-WIDTH must be the width
 of the terminal, usually `mistty-alacritty-columns'."
@@ -1224,6 +1230,7 @@ of the terminal, usually `mistty-alacritty-columns'."
           (when (< (1+ pos) eol)
             (add-text-properties
              (1+ pos) eol '(category mistty--category-right-prompt)))
+          (add-text-properties pos eol `(invisible ,(mistty--prompt-id prompt)))
 
           pos)))))
 

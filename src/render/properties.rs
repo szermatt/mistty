@@ -28,6 +28,7 @@ emacs::use_symbols! {
     foreground_sym => ":foreground"
     background_sym => ":background"
     extend_sym => ":extend"
+    invisible_sym => "invisible"
     category_sym => "category"
     category_wrapline => "mistty--category-wrapline"
     category_indent => "mistty--category-indent"
@@ -67,7 +68,9 @@ pub(super) enum RenderProperty {
     Prompt,
 
     /// Detected or declared right prompt, including skipped spaces before it.
-    RightPrompt,
+    ///
+    /// The argument is the ID of the main prompt.
+    RightPrompt(i32),
 
     /// Declared continue prompt (a.k.a. secondary prompt or continuation prompt).
     ContinuePrompt,
@@ -396,7 +399,7 @@ fn set_text_property(
                 (start, end, category_sym, category_continue_prompt),
             )?;
         }
-        RenderProperty::RightPrompt => {
+        RenderProperty::RightPrompt(id) => {
             env.call(
                 put_text_property,
                 (start, start + 1, category_sym, category_right_prompt_start),
@@ -407,6 +410,7 @@ fn set_text_property(
                     (start + 1, end, category_sym, category_right_prompt),
                 )?;
             }
+            env.call(put_text_property, (start, end, invisible_sym, id))?;
         }
     }
 
@@ -885,7 +889,7 @@ mod tests {
         tracker.add_col_span(
             Line(0),
             Span::closed(Column(1), Column(3)),
-            RenderProperty::RightPrompt,
+            RenderProperty::RightPrompt(1),
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -897,7 +901,7 @@ mod tests {
         let mut expected = default_spans(BufferPos(1));
         expected.push((
             Span::closed(BufferPos(2), BufferPos(4)),
-            RenderProperty::RightPrompt,
+            RenderProperty::RightPrompt(1),
         ));
         assert_spans_eq(expected, spans);
     }
@@ -914,7 +918,7 @@ mod tests {
         tracker.add_col_span(
             Line(1),
             Span::closed(Column(1), Column(3)),
-            RenderProperty::RightPrompt,
+            RenderProperty::RightPrompt(1),
         );
 
         tracker.report_cell(&cell, Point::new(Line(0), Column(0)), BufferPos(1));
@@ -933,7 +937,7 @@ mod tests {
         ));
         expected.push((
             Span::closed(BufferPos(5), BufferPos(7)),
-            RenderProperty::RightPrompt,
+            RenderProperty::RightPrompt(1),
         ));
         assert_spans_eq(expected, spans);
     }

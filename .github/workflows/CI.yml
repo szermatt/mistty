@@ -32,6 +32,7 @@ jobs:
       run: |
         nix profile install nixpkgs/7c8764b7c7b09b34f632464276218ef9090eaa11#zsh
         nix profile install nixpkgs/7c8764b7c7b09b34f632464276218ef9090eaa11#fish
+        nix profile install nixpkgs/7c8764b7c7b09b34f632464276218ef9090eaa11#nushell        
         nix profile install nixpkgs/7c8764b7c7b09b34f632464276218ef9090eaa11#vim
         nix profile install nixpkgs/566e53c2ad750c84f6d31f9ccb9d00f823165550#python311Packages.ipython
 

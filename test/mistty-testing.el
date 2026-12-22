@@ -32,6 +32,8 @@
 (defvar mistty-test-bash-exe (executable-find "bash"))
 (defvar mistty-test-zsh-exe (executable-find "zsh")) ;; optional
 (defvar mistty-test-fish-exe (executable-find "fish"));; optional
+(defvar mistty-test-nushell-exe (or (executable-find "nushell")
+                                    (executable-find "nu"))) ;; optional
 (defvar mistty-test-ipython-exe (or (executable-find "ipython3")
                                     (executable-find "ipython"))) ;; optional
 (defvar mistty-test-log nil
@@ -79,6 +81,7 @@ precmd_functions+=(prompt_header)
   (turtles-definstance mistty (:width 80 :height 24 :forward '(mistty-test-bash-exe
                                                                mistty-test-zsh-exe
                                                                mistty-test-fish-exe
+                                                               mistty-test-nushell-exe
                                                                mistty-test-log
                                                                mistty-development-mode))
     "Emacs instance that runs mistty tests."
@@ -150,8 +153,8 @@ the symbol of the expected issues, in order.")
   "Declare multi-shell, multi-terminal emulator tests with a mistty buffer.
 
 To select multiple shells, pass a list to the :shell argument containing
-the symbol of the shell (bash, fish, zsh, ipython) instead of a single
-symbol.
+the symbol of the shell (bash, fish, zsh, nushell, ipython) instead of a
+single symbol.
 
 For example: :shell (bash zsh fish)
 
@@ -247,7 +250,7 @@ result will be ((a c) (a d) (a e) (b c) (b d) (b e))."
   "Run BODY in a MisTTY buffer.
 
 SHELL specifies the program that is run in that buffer, bash,
-zsh, or fish.
+zsh, fish, nushell, or ipython.
 
 TYPE sets `mistty-terminal-type', which selects either the eterm or
 alacritty terminal emulator.
@@ -372,6 +375,9 @@ default, the default directory is a temp directory created for the test."
    ((eq shell 'fish)
     (mistty-test-setup-fish tmpdir init term-size))
 
+   ((eq shell 'nushell)
+    (mistty-test-setup-nushell tmpdir init term-size))
+
    ((eq shell 'ipython)
     (mistty-test-setup-ipython tmpdir init term-size))
 
@@ -452,6 +458,24 @@ default, the default directory is a temp directory created for the test."
   (when (and init (string-match-p "< right" init))
     (mistty-wait-for-output :str "< right"))
   (mistty-wait-for-output :regexp mistty-test-prompt-re :cursor-at-end t))
+
+(defun mistty-test-setup-nushell (_tmpdir init term-size)
+  (mistty-exec
+   (list
+    mistty-test-nushell-exe
+    "--no-config-file"
+    "--no-history"
+    "-i"
+    "-e"
+    (concat "$env.config.show_banner = false; "
+            "$env.PROMPT_COMMAND = ''; "
+            "$env.PROMPT_COMMAND_RIGHT = ''; "
+            "$env.PROMPT_INDICATOR = '$ '; "
+            init))
+   :width (car term-size) :height (cdr term-size))
+  (mistty-run-command) ;; detect early foreign overlay
+  (mistty-test-set-prompt-re "$ ")
+  (mistty-wait-for-output :str "$ " :cursor-at-end t))
 
 (defun mistty-test-setup-ipython (tmpdir init term-size)
   (when init

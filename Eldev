@@ -86,7 +86,7 @@
 ;;; Testing options
 ;;
 ;; The following defines options that allow configuring the version of
-;; bash, zsh, fish and ipython used in in the tests.
+;; bash, zsh, fish, nushell and ipython used in the tests.
 ;;
 ;; Additionally, --test-log can be used to get more verbose test
 ;; output.
@@ -127,6 +127,13 @@
   :optional-value PATH
   :for-command    test
   (setq mistty-test-fish-exe (executable-find path)))
+
+(eldev-defoption mistty-test-nushell-exe (&optional path)
+  "Tests look for Nushell at PATH. Empty to skip nushell tests."
+  :options        (--nushell)
+  :optional-value PATH
+  :for-command    test
+  (setq mistty-test-nushell-exe (executable-find path)))
 
 (eldev-defoption mistty-test-ipython-exe (&optional path)
   "Tests look for Ipython at PATH. Empty to skip ipython tests."

@@ -33,7 +33,7 @@
 (require 'mistty-queue)
 (require 'mistty-util)
 
-(mistty-deftest mistty-test-simple-command (:shell (bash zsh fish) :type all)
+(mistty-deftest mistty-test-simple-command (:shell (bash zsh fish nushell) :type all)
   (mistty-send-text "echo hello")
   (should (equal "hello" (mistty-send-and-capture-command-output))))
 

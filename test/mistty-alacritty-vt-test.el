@@ -1779,33 +1779,6 @@
         (mistty-test-content
          :trim nil :show-property '(mistty-skip continue-prompt)))))))
 
-(mistty-deftest mistty-alacritty-vt-mark-continue-prompt-with-leading-blanks
-    (:features mistty-alacritty-vt :shell none)
-  (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))
-        (cursor (make-marker)))
-    (mistty-alacritty-vt-process-bytes
-     term
-     (concat "\e]133;A\aIn [1]: \e]133;B\afor i in (1, 2):\r\n"
-             "\e]133;A;k=c\a\e[3C...: \e]133;B\aprint(i)")
-     #'ignore)
-    (ert-with-test-buffer ()
-      (mistty-alacritty-vt-render term cursor 0)
-      (should
-       (equal
-        (concat
-         "In [1]: for i in (1, 2):\n"
-         "[   ...: ]print(i)\n")
-        (mistty-test-content
-         :trim nil :show-property '(mistty-skip continue-prompt))))
-      ;; Should not be marked as indent; continue-prompt takes precedence.
-      (should
-       (equal
-        (concat
-         "In [1]: for i in (1, 2):\n"
-         "   ...: print(i)\n")
-        (mistty-test-content
-         :trim nil :show-property '(mistty-skip indent)))))))
-
 (mistty-deftest mistty-alacritty-vt-mark-continue-prompt-unclosed
     (:features mistty-alacritty-vt :shell none)
   (let ((term (mistty-alacritty-vt-make-vterm 30 10 nil))

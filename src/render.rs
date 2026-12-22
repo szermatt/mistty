@@ -48,7 +48,7 @@ fn write_scrollback<'a>(
     for (ctx, line, row) in iter {
         if let Some(right_col) = last_written_cell(row) {
             let end_col = right_col + 1;
-            detect_prompt_spans(&ctx, &mut tracker, line, row, end_col);
+            apply_prompt_spans(&ctx, &mut tracker, line, row, end_col);
             for (col, cell) in row.iter_to(end_col) {
                 tracker.report_cell(cell, Point::new(line, col), pos);
                 pos += cell.append_content(&mut as_string);
@@ -317,7 +317,7 @@ impl<'a> Render<'a> {
                 last_written.unwrap_or(Column(0))
             };
             if let Some(ctx) = &ctx {
-                detect_prompt_spans(&ctx, &mut tracker, line, row, end_col);
+                apply_prompt_spans(&ctx, &mut tracker, line, row, end_col);
             }
 
             let mut wide_chars = 0;
@@ -377,60 +377,61 @@ impl<'a> Render<'a> {
     }
 }
 
-/// Detect spans for the current prompt on the current line.
+/// Detect and apply spans for the current prompt on the current line.
 ///
-/// Detection complements the spans registered for the current prompt
-/// and available in [RenderContext::spans].
-fn detect_prompt_spans(
+/// Detection complements spans registered for the current prompt and
+/// available in [RenderContext::spans].
+fn apply_prompt_spans(
     ctx: &RenderContext,
     tracker: &mut PropertyTracker,
     line: Line,
     row: &Row<Cell>,
     end_col: Column,
 ) {
-    let mut line_spans = ctx
+    let mut right_prompt_span = None;
+    for (span, prop) in ctx
         .spans()
         .range(&Span::closed(ctx.sp.clone(), ctx.sp.clone() + end_col))
         .map(|(span, prop)| (span.map(|sp| sp.col - ctx.sp.col), prop.clone()))
-        .collect::<SpanTree<_, _>>();
-
-    if let Some(prompt) = ctx.prompt {
-        let user_input = prompt.options.user_input_start.as_ref();
-
-        // Right prompt: extend to blank space befor it if defined,
-        // otherwise detect.
-        let right_prompt = RenderProperty::RightPrompt(prompt.id);
-        if let Some(span) = line_spans.find_by_value(&right_prompt) {
-            if let Some(blank_start) = blank_before(row, *span.start()) {
-                line_spans.remove(&span, &right_prompt);
-                line_spans.insert(
-                    Span::new(blank_start, span.end().map(|c| *c)),
-                    right_prompt.clone(),
-                );
-            }
-        } else if user_input.is_none_or(|sp| ctx.sp.line == sp.line)
-            && let Some(start) = detect_right_prompt(row)
-        {
-            line_spans.insert(Span::closed(start, end_col), right_prompt.clone());
-        }
-
-        // Detect indent on the lines below user input
-        if ctx.sp.line > prompt.start
-            && user_input.is_none_or(|sp| ctx.sp.line > sp.line)
-            && !line_spans.contains_value(&right_prompt)
-            && !line_spans.contains_value(&RenderProperty::ContinuePrompt)
-            && let first_written = first_written_cell(row, end_col).unwrap_or(end_col)
-            && first_written > Column(0)
-        {
-            line_spans.insert(
-                Span::closed(Column(0), first_written),
-                RenderProperty::Indent,
-            );
+    {
+        if matches!(prop, RenderProperty::RightPrompt(_)) {
+            right_prompt_span = Some(span);
+        } else {
+            tracker.add_col_span(line, span, prop.clone());
         }
     }
 
-    for (span, prop) in line_spans.range(&Span::closed(Column(0), end_col)) {
-        tracker.add_col_span(line, span, prop.clone());
+    let Some(prompt) = ctx.prompt else {
+        return;
+    };
+    let user_input = &prompt.options.user_input_start;
+
+    if let Some(span) = &mut right_prompt_span {
+        if let Some(blank_start) = blank_before(row, *span.start()) {
+            span.set_start(blank_start);
+        }
+    } else if user_input.is_none_or(|sp| ctx.sp.line == sp.line)
+        && let Some(start) = detect_right_prompt(row)
+    {
+        right_prompt_span = Some(Span::closed(start, end_col));
+    }
+
+    // Detect indent on the lines below user input
+    if ctx.sp.line > prompt.start
+        && user_input.is_none_or(|sp| ctx.sp.line > sp.line)
+        && right_prompt_span.is_none()
+        && let first_written = first_written_cell(row, end_col).unwrap_or(end_col)
+        && first_written > Column(0)
+    {
+        tracker.add_col_span(
+            line,
+            Span::closed(Column(0), first_written),
+            RenderProperty::Indent,
+        );
+    }
+
+    if let Some(span) = right_prompt_span {
+        tracker.add_col_span(line, span, RenderProperty::RightPrompt(prompt.id));
     }
 }
 

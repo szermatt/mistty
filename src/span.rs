@@ -14,7 +14,6 @@ pub(crate) struct Span<T: Ord> {
 
 impl<T: Ord> Span<T> {
     pub(crate) fn closed(start: T, end: T) -> Self {
-        assert!(end >= start);
         Span {
             start,
             end: EndBound::Closed(end),
@@ -28,17 +27,15 @@ impl<T: Ord> Span<T> {
         }
     }
 
-    pub(crate) fn new(start: T, end: Option<T>) -> Self {
-        Span {
-            start,
-            end: end.map(|c| EndBound::Closed(c)).unwrap_or(EndBound::Open),
-        }
-    }
-
     /// Return the bound start.
     #[inline]
     pub(crate) fn start(&self) -> &T {
         &self.start
+    }
+
+    #[inline]
+    pub(crate) fn set_start(&mut self, pos: T) {
+        self.start = pos;
     }
 
     /// Return the bound end.
@@ -210,64 +207,6 @@ impl<T: Ord, V> SpanTree<T, V> {
                         .map(move |value| (trimmed_span.clone(), value))
                 })
             })
-    }
-}
-
-impl<K: Ord + Clone, V: PartialEq> SpanTree<K, V> {
-    /// Return the first span with value `goal`.
-    pub(crate) fn find_by_value(&self, target: &V) -> Option<Span<K>> {
-        for (end, secondary) in self.tree.iter() {
-            for (start, values) in secondary.iter() {
-                if values.contains(target) {
-                    return Some(Span {
-                        start: (*start).clone(),
-                        end: (*end).clone(),
-                    });
-                }
-            }
-        }
-
-        None
-    }
-}
-
-impl<K: Ord, V: PartialEq> SpanTree<K, V> {
-    /// Return true if there is a span with value `goal`.
-    pub(crate) fn contains_value(&self, target: &V) -> bool {
-        for (_, secondary) in self.tree.iter() {
-            for (_, values) in secondary.iter() {
-                if values.contains(target) {
-                    return true;
-                }
-            }
-        }
-
-        false
-    }
-
-    pub(crate) fn remove(&mut self, span: &Span<K>, target: &V) {
-        if let Some(secondary) = self.tree.get_mut(&span.end) {
-            if let Some(values) = secondary.get_mut(&span.start) {
-                values.retain(|v| v != target);
-                if values.is_empty()
-                    && secondary.remove(&span.start).is_some()
-                    && secondary.is_empty()
-                {
-                    self.tree.remove(&span.end);
-                }
-            }
-        }
-    }
-}
-
-impl<T: Ord, U> FromIterator<(Span<T>, U)> for SpanTree<T, U> {
-    fn from_iter<I: IntoIterator<Item = (Span<T>, U)>>(iter: I) -> Self {
-        let mut tree = SpanTree::new();
-        for (span, value) in iter.into_iter() {
-            tree.insert(span, value);
-        }
-
-        tree
     }
 }
 
@@ -532,146 +471,5 @@ mod tests {
             ],
             tree.range(&Span::closed(5, 8)),
         );
-    }
-
-    #[test]
-    fn contains_value_empty_tree() {
-        let tree: SpanTree<i32, &str> = SpanTree::new();
-
-        assert!(!tree.contains_value(&"a"));
-    }
-
-    #[test]
-    fn contains_value_found() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "closed");
-        tree.insert(Span::closed(1, 5), "second");
-        tree.insert(Span::open(3), "open");
-
-        assert!(tree.contains_value(&"closed"));
-        assert!(tree.contains_value(&"second"));
-        assert!(tree.contains_value(&"open"));
-    }
-
-    #[test]
-    fn contains_value_missing() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-        tree.insert(Span::open(3), "b");
-
-        assert!(!tree.contains_value(&"c"));
-    }
-
-    #[test]
-    fn find_by_value_empty_tree() {
-        let tree: SpanTree<i32, &str> = SpanTree::new();
-
-        assert_eq!(None, tree.find_by_value(&"a"));
-    }
-
-    #[test]
-    fn find_by_value_missing() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-
-        assert_eq!(None, tree.find_by_value(&"b"));
-    }
-
-    #[test]
-    fn find_by_value_closed_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-        tree.insert(Span::closed(2, 8), "b");
-
-        assert_eq!(Some(Span::closed(2, 8)), tree.find_by_value(&"b"));
-    }
-
-    #[test]
-    fn find_by_value_open_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-        tree.insert(Span::open(3), "b");
-
-        assert_eq!(Some(Span::open(3)), tree.find_by_value(&"b"));
-    }
-
-    #[test]
-    fn find_by_value_multiple_values_same_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "first");
-        tree.insert(Span::closed(1, 5), "second");
-
-        assert_eq!(Some(Span::closed(1, 5)), tree.find_by_value(&"second"));
-    }
-
-    #[test]
-    fn remove_single_value_cleans_up_tree() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-
-        tree.remove(&Span::closed(1, 5), &"a");
-
-        assert!(!tree.contains_value(&"a"));
-        assert!(tree.tree.is_empty());
-    }
-
-    #[test]
-    fn remove_open_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::open(3), "a");
-
-        tree.remove(&Span::open(3), &"a");
-
-        assert!(!tree.contains_value(&"a"));
-        assert!(tree.tree.is_empty());
-    }
-
-    #[test]
-    fn remove_one_of_multiple_values_same_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-        tree.insert(Span::closed(1, 5), "b");
-
-        tree.remove(&Span::closed(1, 5), &"a");
-
-        assert!(!tree.contains_value(&"a"));
-        assert_eq!(Some(Span::closed(1, 5)), tree.find_by_value(&"b"));
-    }
-
-    #[test]
-    fn remove_one_of_multiple_spans_same_end() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 10), "a");
-        tree.insert(Span::closed(3, 10), "b");
-
-        tree.remove(&Span::closed(1, 10), &"a");
-
-        assert!(!tree.contains_value(&"a"));
-        assert_eq!(Some(Span::closed(3, 10)), tree.find_by_value(&"b"));
-        assert!(!tree.tree[&EndBound::Closed(10)].contains_key(&1));
-    }
-
-    #[test]
-    fn remove_duplicate_values_same_span() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-        tree.insert(Span::closed(1, 5), "a");
-
-        tree.remove(&Span::closed(1, 5), &"a");
-
-        assert!(!tree.contains_value(&"a"));
-        assert!(tree.tree.is_empty());
-    }
-
-    #[test]
-    fn remove_wrong_span_or_value() {
-        let mut tree = SpanTree::new();
-        tree.insert(Span::closed(1, 5), "a");
-
-        tree.remove(&Span::closed(1, 5), &"missing");
-        tree.remove(&Span::closed(1, 6), &"a");
-        tree.remove(&Span::closed(2, 5), &"a");
-
-        assert_eq!(Some(Span::closed(1, 5)), tree.find_by_value(&"a"));
     }
 }

@@ -47,13 +47,13 @@
   (should (equal "ok" (mistty-send-and-capture-command-output
                        (lambda () (execute-kbd-macro (kbd "RET")))))))
 
-(mistty-deftest mistty-test-reconcile-insert (:type all :shell (bash zsh fish))
+(mistty-deftest mistty-test-reconcile-insert (:type all :shell (bash zsh fish nushell))
   (mistty-run-command
    (insert "echo hello"))
   (should (equal "$ echo hello<>" (mistty-test-content :show (point))))
   (should (equal "hello" (mistty-send-and-capture-command-output))))
 
-(mistty-deftest mistty-test-reconcile-delete (:type all :shell (bash zsh fish))
+(mistty-deftest mistty-test-reconcile-delete (:type all :shell (bash zsh fish nushell))
   (mistty-send-text "echo hello")
 
   (mistty-run-command
@@ -63,7 +63,7 @@
   (should (equal "$ echo <>lo" (mistty-test-content :show (point))))
   (should (equal "lo" (mistty-send-and-capture-command-output))))
 
-(mistty-deftest mistty-test-reconcile-delete-last-word (:type all :shell (bash zsh fish))
+(mistty-deftest mistty-test-reconcile-delete-last-word (:type all :shell (bash zsh fish nushell))
   (mistty-send-text "echo hello world")
   (mistty-run-command
    (save-excursion
@@ -119,7 +119,7 @@
                          "  end")
                  (mistty-test-content))))
 
-(mistty-deftest mistty-test-reconcile-replace (:type all :shell (bash fish zsh))
+(mistty-deftest mistty-test-reconcile-replace (:type all :shell (bash fish zsh nushell))
   (mistty-send-text "echo hello")
   (mistty-run-command
    (goto-char (point-min))
@@ -212,7 +212,7 @@
                    (mistty-test-content :show (point) :start start)))))
 
 (mistty-deftest mistty-test-reconcile-quick-single-char-changes
-    (:type all :shell (bash fish zsh))
+    (:type all :shell (bash fish zsh nushell))
   (goto-char (mistty-cursor))
 
   ;; nowait lets mistty join the replays together.
@@ -1917,6 +1917,39 @@
   (mistty-wait-for-output :str ":::" :start (point-min))
   (should (equal "$ for idx in (seq 10)\n      echo :::line $idx\n  end"
                  (mistty-test-content))))
+
+(mistty-deftest mistty-test-nushell-reconcile-multiline-insert (:shell nushell :type alacritty)
+  (should mistty-bracketed-paste)
+  (mistty-run-command
+   (insert "for i in [a b c] {\nprint $i\n}"))
+  (should (equal (concat "$ for i in [a b c] {\n"
+                         "::: print $i\n"
+                         "::: }<>")
+                 (mistty-test-content :show (point))))
+  (mistty-send-command)
+  (mistty-wait-for-output :str "c\n$ " :cursor-at-end t)
+  (should (equal (concat "$ for i in [a b c] {\n"
+                         "print $i\n"
+                         "}\n"
+                         "a\n"
+                         "b\n"
+                         "c\n"
+                         "$")
+                 (mistty-test-content))))
+
+(mistty-deftest mistty-test-nushell-reconcile-multiline-delete (:shell nushell :type alacritty)
+  (should mistty-bracketed-paste)
+  (mistty--send-string mistty-proc "for i in [a b c] {\nprint \"hello world\"\n}")
+  (mistty-wait-for-output :str "::: }" :cursor-at-end t)
+
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "hello ")
+   (delete-region (match-beginning 0) (match-end 0)))
+  (should (equal (concat "$ for i in [a b c] {\n"
+                         "::: print \"<>world\"\n"
+                         "::: }")
+                 (mistty-test-content :show (point)))))
 
 (mistty-deftest mistty-test-bash-multiline (:type all)
   (should mistty-bracketed-paste)
@@ -5975,6 +6008,59 @@ function prompt {
            (mistty-test-content
             :show-property '(mistty-skip continue-prompt)))))
 
+(mistty-deftest mistty-osc133-nushell-prompt (:type all :shell nushell)
+  (should (eq 'osc133 (mistty--prompt-source (mistty--active-prompt))))
+  (mistty-send-text "echo foo")
+  (beginning-of-line)
+  (should (equal "[$ ]<>echo foo"
+                 (mistty-test-content
+                  :show (point)
+                  :show-property '(field prompt))))
+  (mistty-send-and-wait-for-prompt)
+
+  (mistty-run-command
+   (insert "echo bar"))
+  (mistty-send-and-wait-for-prompt)
+
+  (should (equal "$ <>" (mistty-test-content
+                        :start mistty-sync-marker
+                        :show (mistty-cursor))))
+
+  (mistty-send-text "baa")
+  (should (equal
+           (concat
+            "$ <>echo foo\n"
+            "foo\n"
+            "$ <1>echo bar\n"
+            "bar\n"
+            "$ <2>baa")
+           (mistty-test-content
+            :show (mistty-test-all-inputs)))))
+
+(mistty-deftest mistty-osc133-nushell-continue-prompt (:type alacritty :shell nushell)
+  (should (eq 'osc133 (mistty--prompt-source (mistty--active-prompt))))
+  (mistty--send-string mistty-proc "for i in [a b] {\nprint $i\n}")
+  (mistty-wait-for-output :str "::: }" :cursor-at-end t)
+
+  (should (equal
+           (concat "$ for i in [a b] {\n"
+                   "[::: ]print $i\n"
+                   "[::: ]}")
+           (mistty-test-content
+            :show-property '(mistty-skip continue-prompt)))))
+
+(mistty-deftest mistty-osc133-nushell-right-prompt
+    (:type all :shell ((nushell mistty-test-nushell-right-prompt)))
+  (should (eq 'osc133 (mistty--prompt-source (mistty--active-prompt))))
+  (mistty-send-text "echo foo")
+  (should (string-match "^\\$ echo foo\\[ +< right\\]$"
+                        (mistty-test-content
+                         :show-property '(mistty-skip right-prompt))))
+  (should (equal "echo foo "
+                 (buffer-substring-no-properties
+                  (line-beginning-position)
+                  (line-end-position)))))
+
 (mistty-deftest mistty-osc133-prompt-set-properties (:shell ((bash "PS1='$ \\033]133;B\\007'")) :type all)
   (mistty-send-text "echo foobar")
   ;; With OSC133 B, MisTTY sets text properties on the prompt that
@@ -9508,8 +9594,8 @@ preexec_functions+=(osc133_preexec)
     (let ((mistty-allow-click-to-move nil))
       (should-not (mistty--can-click-to-move-p prompt)))))
 
-(mistty-deftest mistty-can-click-to-move-p-with-osc (:type alacritty :shell fish)
-  ;; fish 4 enable OSC with click_events=1
+(mistty-deftest mistty-can-click-to-move-p-with-osc (:type alacritty :shell (fish nushell))
+  ;; fish 4 and nushell enable OSC 133 with click_events=1
   (let ((prompt (mistty--active-prompt)))
     (let ((mistty-allow-click-to-move 'always))
       (should (mistty--can-click-to-move-p prompt)))
@@ -9631,7 +9717,7 @@ preexec_functions+=(osc133_preexec)
                  (mistty-test-content :trim nil :show (mistty-cursor)))))
 
 (mistty-deftest mistty-test-cursor-to-point-on-prompt-with-click-to-move
-    (:type alacritty :shell fish)
+    (:type alacritty :shell (fish nushell))
   (let ((mistty-allow-click-to-move 'osc133))
     (should (mistty--can-click-to-move-p (mistty--active-prompt)))
     (mistty-send-text "echo hello")
@@ -9642,7 +9728,7 @@ preexec_functions+=(osc133_preexec)
                    (mistty-test-content :trim nil :show (mistty-cursor))))))
 
 (mistty-deftest mistty-test-cursor-to-point-trailing-ws
-    (:type all :shell fish)
+    (:type all :shell (fish nushell))
   (mistty-send-text "echo hello")
   (let ((cursor-before (mistty-cursor)))
     ;; point is in trailing whitespace/newline at end of buffer; don't
@@ -9670,6 +9756,40 @@ preexec_functions+=(osc133_preexec)
      (goto-char (point-min))
      (search-forward "   "))
     (should (equal cursor-before (mistty-cursor)))))
+
+(mistty-deftest mistty-test-nushell-cursor-to-point-same-line
+    (:type all :shell nushell)
+  (mistty-send-text "echo hello world")
+  ;; Move left on the same line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "echo "))
+  (mistty-wait-for-output :str "echo " :cursor-at-end t)
+  (should (equal "$ echo <>hello world"
+                 (mistty-test-content :show (mistty-cursor))))
+
+  ;; Move right on the same line
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "hello "))
+  (mistty-wait-for-output :str "hello " :cursor-at-end t)
+  (should (equal "$ echo hello <>world"
+                 (mistty-test-content :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-nushell-cursor-to-point
+    (:type alacritty :shell nushell)
+  (mistty--send-string mistty-proc "for i in [a b c] {\nprint $i\n}")
+  (mistty-wait-for-output :str "::: }" :cursor-at-end t)
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "print $"))
+  (mistty-wait-for-output :str "print $" :cursor-at-end t)
+
+  (should (equal (concat "$ for i in [a b c] {\n"
+                         "::: print $<>i\n"
+                         "::: }")
+                 (mistty-test-content
+                  :show (mistty-cursor)))))
 
 (mistty-deftest mistty-test-cursor-to-point-in-tab-completion
     (:type all :shell fish)

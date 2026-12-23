@@ -44,6 +44,9 @@
 
 (defconst mistty-test-zsh-right-prompt "RPS1='< right'")
 
+(defconst mistty-test-nushell-right-prompt
+  "$env.PROMPT_COMMAND_RIGHT = '< right'; ")
+
 (defconst mistty-test-nobracketed-paste-setup
   "bind 'set enable-bracketed-paste off';"
   "Disable bracketed paste in a Bash shell.")
@@ -498,6 +501,8 @@ default, the default directory is a temp directory created for the test."
    :width (car term-size) :height (cdr term-size))
   (mistty-run-command) ;; detect early foreign overlay
   (mistty-test-set-prompt-re "$ ")
+  (when (and init (string-match-p "< right" init))
+    (mistty-wait-for-output :str "< right"))
   (mistty-wait-for-output :str "$ " :cursor-at-end t))
 
 (defun mistty-test-setup-ipython (tmpdir init term-size)

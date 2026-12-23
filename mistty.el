@@ -2678,6 +2678,7 @@ This is meant to be added to `before-change-functions'."
   "Add CS to an existing replay interaction or enqueue a new one.
 
 If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
+  (cl-assert (mistty--prompt-p prompt))
   (let ((last-interaction (unless prepend
                             (mistty--queue-last-interact mistty--queue))))
     (unless (and last-interaction
@@ -2699,6 +2700,7 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
   append that changeset to the current one. If that works, the
   changeset is released and the call returns t, otherwise the call
   returns nil."
+  (cl-assert (mistty--prompt-p prompt))
   (let ((interact (mistty--make-interact 'replay))
 
         ;; mistty--changeset-modification extracts modification from
@@ -3428,29 +3430,28 @@ Return non-nil if a change was picked up to be replayed."
                      (mistty--changeset-id cs)
                      (mistty--changeset-beg cs)
                      (mistty--changeset-end cs))
-         (cond
-           ;; We can replay changes normally while on a prompt.
-           ;; enqueue-replay takes ownership of CS.
-           ((and (mistty--active-prompt) (not mistty--special-prompt))
-             (mistty--enqueue-replay mistty--term (mistty--active-prompt) cs prepend))
-
-           ;; Create a prompt, if possible, then replay.
-           ((and (mistty--changeset-possible-prompt cs)
-                 (mistty--changeset-restrict cs (mistty--bol (mistty-cursor))))
-            (mistty--realize-possible-prompt (mistty--changeset-possible-prompt cs))
-            (mistty--enqueue-replay mistty--term (mistty--active-prompt) cs prepend))
+         (if-let* ((prompt (unless mistty--special-prompt
+                             (or (mistty--active-prompt)
+                                 (when-let* ((possible (mistty--changeset-possible-prompt cs)))
+                                   (when (mistty--changeset-restrict
+                                          cs (mistty--bol (mistty-cursor)))
+                                     (mistty--realize-possible-prompt possible)))))))
+             ;; We can replay changes normally while on a prompt.
+             ;; enqueue-replay takes ownership of CS.
+             (mistty--enqueue-replay mistty--term prompt cs prepend)
 
            ;; Outside of a prompt, replay is still possible, though
            ;; limited. limited-replay-interaction takes ownership of
            ;; CS and will release it, even if it ends up abandoning
            ;; it.
-           (t (mistty--enqueue
-               mistty--queue (mistty--limited-replay-interaction cs) prepend))))))))
+           (mistty--enqueue
+            mistty--queue (mistty--limited-replay-interaction cs) prepend)))))))
 
 (defun mistty--cursor-to-point-interaction (term prompt)
   "Build a `mistty--interact' to move the cursor to the point on TERM in PROMPT.
 
 Return an interact or nil, if there is noting to do."
+  (cl-assert (mistty--prompt-p prompt))
   (let (interact target backstage)
     (cl-labels
         ((should-move-to-point ()
@@ -4004,23 +4005,23 @@ prompts."
    mistty--queue
    (mistty--interact before-positional (interact)
      (let ((cursor (mistty-cursor)))
-       (when (and (mistty-maybe-realize-possible-prompt)
-                  (not (= cursor (point))))
-         (mistty--enqueue
-          mistty--queue
-          (mistty--cursor-to-point-interaction
-           mistty--term (mistty--active-prompt))
-          'prepend))
-       (mistty--interact-done)))))
+       (when-let* ((prompt (mistty-maybe-realize-possible-prompt)))
+         (unless (= cursor (point))
+           (mistty--enqueue
+            mistty--queue
+            (mistty--cursor-to-point-interaction mistty--term prompt)
+            'prepend))))
+
+       (mistty--interact-done))))
 
 (defun mistty-maybe-realize-possible-prompt (&optional pos)
-  "If POS looks like it's on a possible prompt, create it now."
+  "If POS looks like it's on a possible prompt, create it now.
+
+Return the realized prompt, or nil if none was created."
   (when (or (= (or pos (point)) (mistty-cursor))
             (= (pos-bol) (mistty--bol (mistty-cursor))))
     (when-let* ((prompt (mistty--detect-possible-prompt)))
-      (mistty--realize-possible-prompt prompt)
-
-      t)))
+      (mistty--realize-possible-prompt prompt))))
 
 (defun mistty--detect-possible-prompt ()
   "Check if there might be a prompt at the cursor position.
@@ -4034,7 +4035,7 @@ can later be created with `mistty--realize-possible-prompt'."
           (prev-prompt (car (mistty--prompt-cell-archive mistty--prompt-cell))))
       (if (or
            (and
-            (null (mistty--active-prompt))
+            (null (mistty--get-prompt mistty--prompt-cell))
             (not mistty-fullscreen)
 
             ;; not in a continuation line
@@ -4068,8 +4069,11 @@ can later be created with `mistty--realize-possible-prompt'."
         nil))))
 
 (defun mistty--realize-possible-prompt (prompt)
-  "Add and realize PROMPT."
-  (when (and (not (mistty--get-prompt mistty--prompt-cell))
+  "Add and realize PROMPT.
+
+Return the active prompt if PROMPT was realized, or nil otherwise."
+  (when (and prompt
+             (not (mistty--get-prompt mistty--prompt-cell))
              (mistty--maybe-move-sync-mark
               (mistty--prompt-start prompt)))
     (when-let* ((id (mistty--term-start-regexp-prompt
@@ -4086,11 +4090,13 @@ can later be created with `mistty--realize-possible-prompt'."
 
       (mistty--update-secondary-mode)
       (mistty--run-hook-at (marker-position mistty-sync-marker)
-                           mistty-prompt-opened-hook))))
+                           mistty-prompt-opened-hook)
+
+      (mistty--active-prompt))))
 
 (defun mistty--prompt-contains-pos (prompt pos)
   "Return non-nil if POS is inside PROMPT."
-  (when-let* ((scrolline (mistty--prompt-start prompt))
+  (when-let* ((scrolline (and prompt (mistty--prompt-start prompt)))
               (start (mistty--find-scrolline scrolline))
               (length (if-let* ((text (mistty--prompt-text prompt)))
                           (length text)

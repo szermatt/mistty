@@ -404,7 +404,7 @@ fn apply_prompt_spans(
     let Some(prompt) = ctx.prompt else {
         return;
     };
-    let user_input = &prompt.options.user_input_start;
+    let user_input = &prompt.options.user_input_start.as_ref();
 
     if let Some(span) = &mut right_prompt_span {
         if let Some(blank_start) = blank_before(row, *span.start()) {
@@ -515,9 +515,9 @@ impl<'a> RenderContext<'a> {
             let mut spans = SpanTree::new();
 
             if let Some(prompt) = self.prompt {
-                if let Some(point) = &prompt.options.user_input_start {
+                if let Some(start) = &prompt.options.user_input_start {
                     spans.insert(
-                        Span::closed(point.at_bol(), point.clone()),
+                        Span::closed(ScrollPoint::bol(start.line), start.to_point()),
                         RenderProperty::Prompt,
                     );
                 }
@@ -674,7 +674,7 @@ impl<'e> IntoLisp<'e> for RenderTag {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vterm::prompt::PromptSource;
+    use crate::vterm::prompt::{PromptSource, UserInputStart};
 
     fn prompt(start: usize, end: Option<usize>) -> Prompt {
         let mut prompt = Prompt::new(1, PromptSource::Osc133, Scrolline::from(start));
@@ -972,7 +972,7 @@ mod tests {
     fn render_context_spans_includes_prompt_from_user_input_start() {
         let row = Row::new(10);
         let mut p = prompt(1, Some(3));
-        p.options.user_input_start = Some(ScrollPoint::new(Scrolline(2), Column(4)));
+        p.options.user_input_start = Some(UserInputStart::new(Scrolline(2), Column(4), 4));
         let prompts = [p];
         let input = [
             (ScrollPoint::bol(Scrolline(1)), Line(0), &row),
@@ -1004,9 +1004,9 @@ mod tests {
     fn render_context_spans_resets_between_prompts() {
         let row = Row::new(10);
         let mut p1 = prompt(0, Some(1));
-        p1.options.user_input_start = Some(ScrollPoint::new(Scrolline(0), Column(2)));
+        p1.options.user_input_start = Some(UserInputStart::new(Scrolline(0), Column(2), 2));
         let mut p2 = prompt(1, Some(2));
-        p2.options.user_input_start = Some(ScrollPoint::new(Scrolline(1), Column(5)));
+        p2.options.user_input_start = Some(UserInputStart::new(Scrolline(1), Column(5), 5));
         let prompts = [p1, p2];
         let input = [
             (ScrollPoint::bol(Scrolline(0)), Line(0), &row),

@@ -58,7 +58,7 @@
   text
 
   ;; Position of the start of the user input, if known.
-  ;; This is a (cons scrolline column).
+  ;; This is (cons scrolline chars-from-bol).
   user-input-start
 
   ;; The command executed, as reported by the shell (OSC 133)

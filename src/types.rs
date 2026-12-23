@@ -255,11 +255,6 @@ impl ScrollPoint {
 
         (line, col)
     }
-
-    /// Return a new instance pointing to the beginning of the current line
-    pub(crate) fn at_bol(&self) -> Self {
-        Self::bol(self.line)
-    }
 }
 
 impl<'e> IntoLisp<'e> for &ScrollPoint {

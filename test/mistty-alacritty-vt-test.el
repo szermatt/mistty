@@ -2368,6 +2368,55 @@
       (should (equal '(:movement-type vertical)
                      (alist-get 'update-prompt changes))))))
 
+(mistty-deftest mistty-alacritty-vt-osc133-user-input-start
+    (:features mistty-alacritty-vt :shell none)
+  (let ((vterm (mistty-alacritty-vt-make-vterm 80 24 nil))
+        (cursor (make-marker)))
+    ;; user-input-start should report scrolline and char count, not
+    ;; scrolline and column. While this is usually the same, there may
+    ;; be a difference when the prompt contains zero-width chars,
+    ;; combining chars or wide chars.
+
+    ;; zero-width chars
+    (mistty-alacritty-vt-process-bytes
+     vterm
+     (concat "\e]133;A\a" (encode-coding-string "a\u200b$ " 'utf-8) "\e]133;B\aone")
+     #'ignore)
+    (should (equal '((start-prompt 1 osc133 0 nil)
+                     (update-prompt :user-input-start (0 . 4)))
+                   (mistty-alacritty-vt-collect-changes vterm)))
+
+    ;; Combining character
+    (mistty-alacritty-vt-process-bytes
+     vterm
+     (concat "\r\n\e]133;A\a" (encode-coding-string "e\u0301$ " 'utf-8) "\e]133;B\atwo")
+     #'ignore)
+    (should (equal '((end-prompt 1)
+                     (start-prompt 2 osc133 1 nil)
+                     (update-prompt :user-input-start (1 . 4)))
+                   (mistty-alacritty-vt-collect-changes vterm)))
+
+    ;; Wide character
+    (mistty-alacritty-vt-process-bytes
+     vterm
+     (concat "\r\n\e]133;A\a" (encode-coding-string "\U0001F7E7$ " 'utf-8) "\e]133;B\athree")
+     #'ignore)
+    (should (equal '((end-prompt 2)
+                     (start-prompt 3 osc133 2 nil)
+                     (update-prompt :user-input-start (2 . 3)))
+                   (mistty-alacritty-vt-collect-changes vterm)))
+
+    ;; Check also the corresponding prompt ranges.
+    (ert-with-test-buffer ()
+      (mistty-alacritty-vt-render vterm cursor 0)
+      (should
+       (equal
+        (concat "[a\u200b$ ]one\n"
+                "[e\u0301$ ]two\n"
+                "[\U0001F7E7$ ]three\n")
+        (mistty-test-content
+         :trim nil :show-property '(category mistty--category-prompt)))))))
+
 
 (mistty-deftest mistty-alacritty-vt-mouse-seq-x10
     (:features mistty-alacritty-vt :shell none)

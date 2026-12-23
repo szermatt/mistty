@@ -1,3 +1,4 @@
+use crate::gridext::{CellExt, RowExt};
 use crate::parser::osc133::{ClickLine, NewPromptOptions, PromptKind};
 use crate::types::{ScrollPoint, Scrolline};
 use crate::vterm::changes::{ChangeCollector, VTermChange};
@@ -65,7 +66,7 @@ pub(crate) enum MovementType {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct PromptOptions {
     /// Position of the start of user input within the prompt.
-    pub(crate) user_input_start: Option<ScrollPoint>,
+    pub(crate) user_input_start: Option<UserInputStart>,
 
     /// The final command-line, as reported by the shell.
     pub(crate) cmdline: Option<String>,
@@ -78,6 +79,32 @@ pub(crate) struct PromptOptions {
 
     /// Sequence to send to the app for moving right
     pub(crate) right_key: Option<String>,
+}
+
+/// Start of user input reported through OSC 133.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct UserInputStart {
+    pub(crate) line: Scrolline,
+    pub(crate) col: Column,
+
+    /// Number of character from the beginning of the line. This is
+    /// the value reported to the elisp side, which works with
+    /// character count instead of columns.
+    pub(crate) char_count: usize,
+}
+
+impl UserInputStart {
+    pub(crate) fn new(line: Scrolline, col: Column, char_count: usize) -> Self {
+        UserInputStart {
+            line,
+            col,
+            char_count,
+        }
+    }
+
+    pub(crate) fn to_point(&self) -> ScrollPoint {
+        ScrollPoint::new(self.line, self.col)
+    }
 }
 
 impl PromptOptions {
@@ -116,8 +143,11 @@ impl<'e> IntoLisp<'e> for &PromptOptions {
         env.call(
             append_fn,
             (
-                if let Some(point) = &self.user_input_start {
-                    env.list((colon_user_input_start, point))?
+                if let Some(start) = &self.user_input_start {
+                    env.list((
+                        colon_user_input_start,
+                        env.cons(start.line, start.char_count)?,
+                    ))?
                 } else {
                     nil
                 },
@@ -607,9 +637,18 @@ impl PromptTracker {
                     // the end of the right prompt is always EOL.
                     return;
                 }
+                let grid = screen.grid();
+                let char_from_bol = grid[grid.cursor.point.line]
+                    .iter_to(grid.cursor.point.column)
+                    .map(|(_, cell)| cell.char_count())
+                    .sum();
                 self.update(
                     PromptOptions {
-                        user_input_start: Some(cursor),
+                        user_input_start: Some(UserInputStart::new(
+                            cursor.line,
+                            cursor.col,
+                            char_from_bol,
+                        )),
                         ..PromptOptions::default()
                     },
                     changes,
@@ -1090,14 +1129,14 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(2))),
                 VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(2))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(2), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(2), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
             ],
@@ -1126,7 +1165,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(1), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(2))),
@@ -1148,13 +1187,13 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(1), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
             ],
@@ -1183,7 +1222,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(1), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(2))),
@@ -1216,7 +1255,7 @@ mod tests {
                     Scrolline(1)
                 )),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(1), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(2))),
@@ -1246,7 +1285,7 @@ mod tests {
         assert_eq!(prompt.options.movement_type, Some(MovementType::Click));
         assert_eq!(
             prompt.options.user_input_start,
-            Some(ScrollPoint::new(Scrolline(0), Column(2)))
+            Some(UserInputStart::new(Scrolline(0), Column(2), 2))
         );
 
         assert_eq!(
@@ -1257,7 +1296,7 @@ mod tests {
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
             ],
@@ -1336,7 +1375,7 @@ mod tests {
         assert_eq!(prompt.options.right_key.as_deref(), Some("\x1b[1u"));
         assert_eq!(
             prompt.options.user_input_start,
-            Some(ScrollPoint::new(Scrolline(0), Column(2)))
+            Some(UserInputStart::new(Scrolline(0), Column(2), 2))
         );
 
         assert_eq!(
@@ -1349,7 +1388,7 @@ mod tests {
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
             ],
@@ -1506,7 +1545,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
@@ -1533,7 +1572,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
@@ -1563,7 +1602,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
@@ -1585,7 +1624,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
@@ -1611,7 +1650,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
@@ -1634,7 +1673,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
@@ -1664,7 +1703,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
@@ -1679,7 +1718,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(2, PromptSource::Osc133, Scrolline(1))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(1), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(1), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::End(Scrolline(2))),
@@ -1867,7 +1906,7 @@ mod tests {
                     Scrolline(0)
                 )),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
             ],
@@ -2109,7 +2148,7 @@ mod tests {
             vec![
                 VTermChange::Prompt(PromptChange::Start(1, PromptSource::Osc133, Scrolline(0))),
                 VTermChange::Prompt(PromptChange::Update(PromptOptions {
-                    user_input_start: Some(ScrollPoint::new(Scrolline(0), Column(2))),
+                    user_input_start: Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
                     ..PromptOptions::default()
                 })),
                 VTermChange::Prompt(PromptChange::CommandFinished(Some(0), Scrolline(1))),
@@ -2130,7 +2169,7 @@ mod tests {
 
         let prompt = fixture.vterm.current_prompt().unwrap();
         assert_eq!(
-            Some(ScrollPoint::new(Scrolline(0), Column(2))),
+            Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
             prompt.options.user_input_start
         );
         assert_eq!(
@@ -2148,7 +2187,7 @@ mod tests {
 
         let prompt = fixture.vterm.current_prompt().unwrap();
         assert_eq!(
-            Some(ScrollPoint::new(Scrolline(0), Column(2))),
+            Some(UserInputStart::new(Scrolline(0), Column(2), 2)),
             prompt.options.user_input_start
         );
         assert_eq!(

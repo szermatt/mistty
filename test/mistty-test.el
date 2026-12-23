@@ -5946,7 +5946,7 @@ function prompt {
     (:type alacritty
      :shell ((zsh mistty-test-zsh-osc133
                   "ZLE_RPROMPT_INDENT=5\n"
-                  "RPS1=$'%{\e]133;P;k=r\a%}< right%{\e]133;B\a%}'\n")))
+                  "RPS1=$'%{\e]133;P;k=r\a%}< right'\n")))
   ;; ZLE_RPROMPT_INDENT=5 places the right prompt far enough from the
   ;; right edge that heuristic detection does not trigger, ensuring
   ;; OSC 133 P is what marks it.

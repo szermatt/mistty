@@ -594,10 +594,22 @@ impl PromptTracker {
             return;
         };
         match open_prompt {
-            PromptKind::Initial => {
+            PromptKind::Initial | PromptKind::Right => {
+                let cursor = screen.cursor_scrollpoint();
+                if open_prompt == PromptKind::Right
+                    && current
+                        .right
+                        .is_some_and(|right| cursor.line == right.line && cursor.col >= right.col)
+                {
+                    // B after a right prompt could in theory mark the end of the right prompt, but
+                    // usually mark the end of the initial prompt. This check is here to weed
+                    // out the cases where it means the end of the right prompt, and we ignore it as
+                    // the end of the right prompt is always EOL.
+                    return;
+                }
                 self.update(
                     PromptOptions {
-                        user_input_start: Some(screen.cursor_scrollpoint()),
+                        user_input_start: Some(cursor),
                         ..PromptOptions::default()
                     },
                     changes,
@@ -610,9 +622,6 @@ impl PromptTracker {
                         prompt.end = Some(cursor.col);
                     }
                 }
-            }
-            PromptKind::Right => {
-                // Right prompts always end at EOL.
             }
         }
     }
@@ -2107,6 +2116,44 @@ mod tests {
                 VTermChange::Prompt(PromptChange::End(Scrolline(1))),
             ],
             fixture.vterm.collect_changes().unwrap()
+        );
+    }
+
+    #[test]
+    fn osc133_right_prompt_before_user_input_start() {
+        let mut fixture = Fixture::setup(20, 10);
+        // Nushell emits A;k=i, left prompt, saves cursor, moves to right edge,
+        // emits P;k=r and right prompt, restores cursor, then emits B.
+        fixture.process_bytes(
+            b"\x1b]133;A;k=i\x1b\\$ \x1b7\x1b[1;15H\x1b]133;P;k=r\x1b\\<right\x1b8\x1b]133;B\x1b\\",
+        );
+
+        let prompt = fixture.vterm.current_prompt().unwrap();
+        assert_eq!(
+            Some(ScrollPoint::new(Scrolline(0), Column(2))),
+            prompt.options.user_input_start
+        );
+        assert_eq!(
+            Some(ScrollPoint::new(Scrolline(0), Column(14))),
+            prompt.right
+        );
+    }
+
+    #[test]
+    fn osc133_right_prompt_closed_with_b_at_eol() {
+        let mut fixture = Fixture::setup(20, 10);
+        fixture.process_bytes(
+            b"\x1b]133;A\x07$ \x1b]133;B\x07\x1b7\x1b[1;15H\x1b]133;P;k=r\x07<right\x1b]133;B\x07\x1b8",
+        );
+
+        let prompt = fixture.vterm.current_prompt().unwrap();
+        assert_eq!(
+            Some(ScrollPoint::new(Scrolline(0), Column(2))),
+            prompt.options.user_input_start
+        );
+        assert_eq!(
+            Some(ScrollPoint::new(Scrolline(0), Column(14))),
+            prompt.right
         );
     }
 

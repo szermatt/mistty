@@ -435,14 +435,14 @@ The minimum configuration that would help MisTTY might look like this:
 
 It is also recommended to mark the end of ``PS1`` with ``B``,
 secondary prompts (``PS2``) with ``A;k=s`` and ``B``, and right
-prompts (``RPS1``) with ``P;k=r`` (and ``B``):
+prompts (``RPS1``) with ``P;k=r``:
 
 .. code-block:: zsh
 
  PS1=$PS1$'%{\e]133;B\a%}'
  PS2=$'%{\e]133;A;k=s\a%}'$PS2$'%{\e]133;B\a%}'
  # If you use a right prompt:
- RPS1=$'%{\e]133;P;k=r\a%}'$RPS1$'%{\e]133;B\a%}'
+ RPS1=$'%{\e]133;P;k=r\a%}'$RPS1'
 
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out :ref:`OSC 133 codes <osc133>` to

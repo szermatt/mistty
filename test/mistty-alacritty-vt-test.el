@@ -1591,7 +1591,7 @@
     ;; does not trigger, ensuring OSC 133 P is what marks it.
     (mistty-alacritty-vt-process-bytes
      term
-     "\e]133;A\a$ \e]133;B\aecho foo\e[18G\e]133;P;k=r\a> right\e]133;B\a"
+     "\e]133;A\a$ \e]133;B\aecho foo\e[18G\e]133;P;k=r\a> right"
      #'ignore)
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-render term cursor 0)
@@ -1607,7 +1607,7 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-process-bytes
      term
-     "\e]133;A\a$ \e]133;B\aecho foo\e]133;P;k=r\a> right\e]133;B\a"
+     "\e]133;A\a$ \e]133;B\aecho foo\e]133;P;k=r\a> right"
      #'ignore)
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-render term cursor 0)
@@ -1645,7 +1645,7 @@
         (cursor (make-marker)))
     (mistty-alacritty-vt-process-bytes
      term
-     "\e]133;A\a\e[18G\e]133;P;k=r\a> right\e]133;B\a\e[1G\e]133;P;k=i\a$ \e]133;B\aecho foo"
+     "\e]133;A\a\e[18G\e]133;P;k=r\a> right\r$ \e]133;B\aecho foo"
      #'ignore)
     (ert-with-test-buffer ()
       (mistty-alacritty-vt-render term cursor 0)

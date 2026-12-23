@@ -1277,7 +1277,7 @@ lets MisTTY handle them without relying on heuristics.
    PS1=$PS1$'%{\e]133;B\a%}'
    PS2=$'%{\e]133;A;k=s\a%}'$PS2$'%{\e]133;B\a%}'
    # If you use a right prompt:
-   RPS1=$'%{\e]133;P;k=r\a%}'$RPS1$'%{\e]133;B\a%}'
+   RPS1=$'%{\e]133;P;k=r\a%}'$RPS1
 
 .. code-block:: fish
    :caption: OSC 133 codes for fish prompts
@@ -1295,7 +1295,6 @@ lets MisTTY handle them without relying on heuristics.
    function fish_right_prompt
      printf "\033]133;P;k=r\007"
      orig_fish_right_prompt
-     printf "\033]133;B\007"
    end
 
 

@@ -317,7 +317,7 @@ impl<'a> Render<'a> {
                 last_written.unwrap_or(Column(0))
             };
             if let Some(ctx) = &ctx {
-                apply_prompt_spans(&ctx, &mut tracker, line, row, end_col);
+                apply_prompt_spans(ctx, &mut tracker, line, row, end_col);
             }
 
             let mut wide_chars = 0;
@@ -391,7 +391,7 @@ fn apply_prompt_spans(
     let mut right_prompt_span = None;
     for (span, prop) in ctx
         .spans()
-        .range(&Span::closed(ctx.sp.clone(), ctx.sp.clone() + end_col))
+        .range(&Span::closed(ctx.sp, ctx.sp + end_col))
         .map(|(span, prop)| (span.map(|sp| sp.col - ctx.sp.col), prop.clone()))
     {
         if matches!(prop, RenderProperty::RightPrompt(_)) {
@@ -487,7 +487,7 @@ fn blank_before(row: &Row<Cell>, end_col: Column) -> Option<Column> {
             return None;
         }
     }
-    return Some(Column(0));
+    Some(Column(0))
 }
 
 /// Return the line containing the last cell that isn't clear.
@@ -524,7 +524,7 @@ impl<'a> RenderContext<'a> {
 
                 if let Some(point) = &prompt.right {
                     spans.insert(
-                        Span::closed(point.clone(), ScrollPoint::bol(point.line + 1)),
+                        Span::closed(*point, ScrollPoint::bol(point.line + 1)),
                         RenderProperty::RightPrompt(prompt.id),
                     );
                 }

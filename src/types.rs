@@ -257,18 +257,6 @@ impl ScrollPoint {
     }
 }
 
-impl<'e> IntoLisp<'e> for &ScrollPoint {
-    fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
-        env.cons(self.line.into_lisp(env)?, self.col.into_lisp(env)?)
-    }
-}
-
-impl<'e> IntoLisp<'e> for ScrollPoint {
-    fn into_lisp(self, env: &'e emacs::Env) -> Result<emacs::Value<'e>> {
-        IntoLisp::into_lisp(&self, env)
-    }
-}
-
 impl Add<Column> for ScrollPoint {
     type Output = ScrollPoint;
 

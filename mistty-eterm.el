@@ -1611,8 +1611,9 @@ Return an alist of (KEY . VALUE) string pairs."
       (nreverse args))))
 
 (defvar-local mistty--eterm-continue-prompt-opened nil
-  "When non-nil, OSC 133 A;k=s or A;k=c has just been received. This
-variable stores the point at the time this happened.")
+  "When non-nil, OSC 133 A;k=s or A;k=c has just been received.
+
+This variable stores the point at the time this happened.")
 
 (defun mistty-osc133 (_ osc-seq)
   "Handle OSC 133 codes.

@@ -545,7 +545,7 @@ regexp applies to the line containing the point. They usually start with
 ^ to detect a specialized prompt.
 
 For entries that are (bottom . \"regexp\") the regexp applies to the
-last non-empty line of the terminal. 
+last non-empty line of the terminal.
 
 While the forbid edit mode is active, the status mode line shows
 \"FE:run\" instead of just \":run\".

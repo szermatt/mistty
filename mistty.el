@@ -2677,6 +2677,11 @@ This is meant to be added to `before-change-functions'."
 (defun mistty--enqueue-replay (term prompt cs &optional prepend)
   "Add CS to an existing replay interaction or enqueue a new one.
 
+The interaction is replaying with the prompt PROMPT in the terminal
+TERM. Replaying requires a prompt as it specifies how to move the
+cursor. In the case where there is no prompt, use
+`mistty--limited-replay-interaction' instead.
+
 If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
   (cl-assert (mistty--prompt-p prompt))
   (let ((last-interaction (unless prepend
@@ -2692,14 +2697,15 @@ If PREPEND is non-nil, prepend a new replay interaction to `mistty--queue'."
 (defun mistty--replay-interaction (term prompt cs)
   "Build a `mistty--interact' of type \\='replay to replay CS in PROMPT.
 
-  If CS is empty, it is released immediately and this function returns nil
-  instead of a interaction.
+TERM is the current terminal.
 
-  Replay interactions are callable with `mistty--call-interact'.
-  They take a single argument, another changeset, and attempt to
-  append that changeset to the current one. If that works, the
-  changeset is released and the call returns t, otherwise the call
-  returns nil."
+If CS is empty, it is released immediately and this function returns nil
+instead of a interaction.
+
+Replay interactions are callable with `mistty--call-interact'. They take
+a single argument, another changeset, and attempt to append that
+changeset to the current one. If that works, the changeset is released
+and the call returns t, otherwise the call returns nil."
   (cl-assert (mistty--prompt-p prompt))
   (let ((interact (mistty--make-interact 'replay))
 
@@ -3157,7 +3163,7 @@ characters, unless the command that created the changeset is in
     `(,(mistty--untabify str))))
 
 (defun mistty--move-horizontally-seq (direction prompt)
-  "Return a replay sequence to move horizontally.
+  "Return a replay sequence to move horizontally inside of PROMPT.
 
 The absolute value of DIRECTION specifies the number of character
 to move and the sign specifies whether to go right (positive) or
@@ -3558,11 +3564,11 @@ INTERACT is the calling interaction. TERM is the current terminal."
 
            ((or 'default 'click 'vertical)
              (let* ((vertical (eq 'vertical (mistty--prompt-movement-type prompt)))
-                    (distance (mistty--vertical-distance (point) target))
-                    (replay-seq (mistty--move-vertically-seq distance vertical)))
+                    (dist (mistty--vertical-distance (point) target))
+                    (replay-seq (mistty--move-vertically-seq dist vertical)))
                (when replay-seq
                  (mistty-log "move-cursor: (1/2) %s -> %s lines: %s (movement-type=%s)"
-                             (point) (marker-position target) distance
+                             (point) (marker-position target) dist
                              (mistty--prompt-movement-type prompt))
                  (mistty--interact-send interact (mistty--translate-replay-seq term replay-seq))
                  (mistty--interact-wait-for-output-then

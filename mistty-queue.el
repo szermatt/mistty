@@ -32,8 +32,11 @@
 (defvar mistty-timeout-s 0.5
   "Report a timeout once that much time passed without output.")
 
-(defvar mistty-stable-delay-s 0.1
-  "Consider the output stable after that much time passed without output.")
+(defvar mistty-stable-delay-s 0.15
+  "Consider the output stable after that much time passed without output.
+
+This must be > 100ms to work with nushell, which itself has a 100ms
+delay when moving the cursor with arrow keys.")
 
 (defvar mistty-max-try-count 1
   "Maximum number of tries in `mistty--interact-wait-for-output-then'.")

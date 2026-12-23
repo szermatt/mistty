@@ -1918,6 +1918,32 @@
   (should (equal "$ for idx in (seq 10)\n      echo :::line $idx\n  end"
                  (mistty-test-content))))
 
+(mistty-deftest mistty-test-nushell-multiline (:shell nushell :type alacritty)
+  (should mistty-bracketed-paste)
+  (mistty--send-string mistty-proc "echo 'hello\nworld\nand all that sort of things.'")
+  (mistty-wait-for-output :str "of things.'" :cursor-at-end t)
+
+  (mistty-run-command
+   (mistty-test-goto "sort")
+   (insert "111"))
+  (mistty-wait-for-output :str "111" :start (point-min))
+  (should (equal "$ echo 'hello\n::: world\n::: and all that 111sort of things.'"
+                 (mistty-test-content)))
+
+  (mistty-run-command
+   (mistty-test-goto "llo")
+   (insert "222"))
+  (mistty-wait-for-output :str "222" :start (point-min))
+  (should (equal "$ echo 'he222llo\n::: world\n::: and all that 111sort of things.'"
+                 (mistty-test-content)))
+
+  (mistty-run-command
+   (mistty-test-goto "rld")
+   (insert "333"))
+  (mistty-wait-for-output :str "333" :start (point-min))
+  (should (equal "$ echo 'he222llo\n::: wo333rld\n::: and all that 111sort of things.'"
+                 (mistty-test-content))))
+
 (mistty-deftest mistty-test-nushell-reconcile-multiline-insert (:shell nushell :type alacritty)
   (should mistty-bracketed-paste)
   (mistty-run-command
@@ -9790,6 +9816,29 @@ preexec_functions+=(osc133_preexec)
                          "::: }")
                  (mistty-test-content
                   :show (mistty-cursor)))))
+
+(mistty-deftest mistty-test-nushell-cursor-to-point-down
+    (:type alacritty :shell nushell)
+  (mistty--send-string mistty-proc "for i in [a b c] {\nprint $i\n}")
+  (mistty-wait-for-output :str "::: }" :cursor-at-end t)
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "for "))
+  (mistty-wait-for-output :str "for " :cursor-at-end t)
+  (should (equal (concat "$ for <>i in [a b c] {\n"
+                         "::: print $i\n"
+                         "::: }")
+                 (mistty-test-content :show (mistty-cursor))))
+
+  (mistty-run-command
+   (goto-char (point-min))
+   (search-forward "::: }")
+   (backward-char 1))
+  (mistty-wait-for-output :str "::: " :cursor-at-end t)
+  (should (equal (concat "$ for i in [a b c] {\n"
+                         "::: print $i\n"
+                         "::: <>}")
+                 (mistty-test-content :show (mistty-cursor)))))
 
 (mistty-deftest mistty-test-nushell-cursor-to-point-with-click-to-move
     (:type alacritty :shell nushell)

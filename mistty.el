@@ -2083,20 +2083,35 @@ value (by default, it is nil)."
 The region searched is from the line containing the cursor to end
 of buffer. The match must start on the line containing the
 cursor to be considered."
-  (when (process-live-p mistty-proc)
-    (let* ((pos (mistty-cursor))
-           (bol (mistty--bol pos))
-           (eol (mistty--eol pos))
-           (regexps mistty-special-prompt-regexps)
-           (match nil))
-      (while (and (not match) regexps)
-        (save-excursion
-          (goto-char bol)
-          (when (and (search-forward-regexp (pop regexps) nil 'noerror)
-                     (>= (match-beginning 0) bol)
-                     (< (match-beginning 0) eol))
-            (setq match t))))
-      match)))
+  (let (current-line bottom)
+    (cl-block nil
+      (dolist (entry mistty-special-prompt-regexps)
+        (pcase entry
+          (`(bottom . ,regexp)
+           (unless bottom
+             (save-excursion
+               (goto-char (mistty--last-non-ws))
+               (setq bottom (cons (pos-bol) (pos-eol)))))
+           (when (mistty--match-special-prompt-regexp-1 bottom regexp)
+             (cl-return t)))
+          ((or `(current-line . ,regexp)
+               (and (pred stringp) regexp))
+           (unless current-line
+             (save-excursion
+               (goto-char (mistty-cursor))
+               (setq current-line (cons (pos-bol) (pos-eol)))))
+           (when (mistty--match-special-prompt-regexp-1 current-line regexp)
+             (cl-return t))))))))
+
+(defun mistty--match-special-prompt-regexp-1 (range regexp)
+  "Return non-nil if RANGE in the buffer matches REGEXP.
+
+RANGE must be a cons of start and end position."
+  (save-excursion
+    (goto-char (car range))
+    (and (search-forward-regexp regexp nil 'noerror)
+         (>= (match-beginning 0) (car range))
+         (< (match-beginning 0) (cdr range)))))
 
 (defun mistty--check-can-move-vertically-regexps ()
   "Check whether vertical movements are allowed, return either nil or t.

@@ -3414,6 +3414,26 @@ bindkey '^E' end-of-prompt")))
       (mistty-wait-for-output :str "foobar 2" :start start)
       (should-not mistty--special-prompt))))
 
+(mistty-deftest mistty-test-special-prompt-nushell (:shell nushell :type all)
+  (mistty-run-command
+   (insert "echo first"))
+  (mistty-send-and-wait-for-prompt)
+  (mistty-run-command
+   (insert "echo second"))
+  (mistty-send-and-wait-for-prompt)
+  (mistty-run-command
+   (insert "echo third"))
+  (mistty-send-and-wait-for-prompt)
+  (mistty-test-narrow (mistty--bol (point)))
+  (mistty--send-string mistty-proc "\C-r")
+  (mistty-wait-for-output :regexp "^Page ")
+  (should mistty--special-prompt)
+  (mistty-send-text "thi")
+  (mistty-wait-for-output :str "0: echo third")
+  (mistty--send-string mistty-proc "\n time\n")
+  (mistty-wait-for-output :regexp "1 │ time")
+  (should-not mistty--special-prompt))
+
 (mistty-deftest mistty-test-forbid-wrong-position (:shell fish :type all)
   ;; This test tries to confuse MisTTY by having fish
   ;; echo search:.

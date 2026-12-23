@@ -525,20 +525,27 @@ the beginning of the terminal zone."
   'mistty-special-prompt-regexps "2.1")
 (defcustom mistty-special-prompt-regexps
   '( ;; fish:
-    "^search: "
+    (current-line . "^search: ")
     ;; bash:
-    "^(reverse-i-search)"
+    (current-line . "^(reverse-i-search)")
     ;; zsh:
-    ".*\n\\(failing \\)?bck-i-search:.*_ *$"
+    (current-line . ".*\n\\(failing \\)?bck-i-search:.*_ *$")
     ;; ipython
-    "^I-search\\( backward\\)?: ")
+    (current-line . "^I-search\\( backward\\)?: ")
+    ;; nushell
+    (bottom . "^Page.*total"))
   "Regexps that turn off replaying of Emacs modifications.
 
 These regexps are meant to detect modes in which shells turn off
 line editing in favor of direct interactions. The shell's reverse
-history search are typically such a mode. The regexps apply to
-the region starting at the beginning of the line containing the
-point. They usually start with ^ to detect a specialized prompt.
+history search are typically such a mode.
+
+For entries that are simple strings or (current-line . \"regexp\"), the
+regexp applies to the line containing the point. They usually start with
+^ to detect a specialized prompt.
+
+For entries that are (bottom . \"regexp\") the regexp applies to the
+last non-empty line of the terminal. 
 
 While the forbid edit mode is active, the status mode line shows
 \"FE:run\" instead of just \":run\".

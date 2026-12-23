@@ -3524,8 +3524,9 @@ INTERACT is the calling interaction. TERM is the current terminal."
                            (point) (marker-position target))
                (mistty--interact-send interact click-seq)
                (mistty--interact-wait-for-output-then
-                done-moving
-                :pred (reduced-distance initial-distance)))))
+                #'maybe-move-more-carefully
+                :pred (reduced-distance initial-distance)
+                :stable-pred (lambda () t)))))
 
          ;; move vertically if possible
          (pcase (or (mistty--prompt-movement-type prompt) 'default)

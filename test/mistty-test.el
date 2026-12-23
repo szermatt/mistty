@@ -9791,6 +9791,23 @@ preexec_functions+=(osc133_preexec)
                  (mistty-test-content
                   :show (mistty-cursor)))))
 
+(mistty-deftest mistty-test-nushell-cursor-to-point-with-click-to-move
+    (:type alacritty :shell nushell)
+  (let ((mistty-allow-click-to-move 'osc133))
+    (should (mistty--can-click-to-move-p (mistty--active-prompt)))
+    (mistty--send-string mistty-proc "for i in [a b c] {\nprint $i\n}")
+    (mistty-wait-for-output :str "::: }" :cursor-at-end t)
+    (mistty-run-command
+     (goto-char (point-min))
+     (search-forward "print $"))
+    (mistty-wait-for-output :str "print $" :cursor-at-end t)
+
+    (should (equal (concat "$ for i in [a b c] {\n"
+                           "::: print $<>i\n"
+                           "::: }")
+                   (mistty-test-content
+                    :show (mistty-cursor))))))
+
 (mistty-deftest mistty-test-cursor-to-point-in-tab-completion
     (:type all :shell fish)
   (dotimes (i 4)

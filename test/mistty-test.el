@@ -5956,10 +5956,10 @@ function prompt {
                          :show-property '(mistty-skip right-prompt)))))
 
 (mistty-deftest mistty-osc133-zsh-continue-prompt
-    (:type alacritty
+    (:type all
      :shell ((zsh mistty-test-zsh-osc133
                   "PS1=$'$ %{\e]133;B\a%}'\n"
-                  "PS2=$'%{\e]133;N;k=s\a%}> %{\e]133;B\a%}'\n")))
+                  "PS2=$'%{\e]133;A;k=s\a%}> %{\e]133;B\a%}'\n")))
   (mistty-send-text "for i in a b; do")
   (mistty-send-command)
   (mistty-wait-for-output :str "> " :cursor-at-end t)

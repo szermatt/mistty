@@ -958,7 +958,7 @@ BEG and END define the region that was modified."
 
 ORIG-FUN is the original `move-to-column' function and ARGS are its
 arguments."
-  (let ((initial-end (line-end-position)))
+  (let ((initial-end (pos-eol)))
     (apply orig-fun args)
     (when (> (point) initial-end)
       (put-text-property
@@ -977,6 +977,7 @@ It also logs everything it receives to the function `mistty-log'.
 This is meant as a drop-in replacement for `term-emulate-terminal' in
 all situations, even when no work buffer is available."
   (cl-letf* ((inhibit-read-only t) ;; allow modifications in char mode
+             (inhibit-field-text-motion t)
              ;; Using term-buffer-vertical-motion causes strange
              ;; issues; avoid it. Additionally, it's not actually
              ;; necessary since term.el adds newlines instead of
@@ -1609,6 +1610,10 @@ Return an alist of (KEY . VALUE) string pairs."
           (push (cons (match-string 1 part) (match-string 2 part)) args)))
       (nreverse args))))
 
+(defvar-local mistty--eterm-continue-prompt-opened nil
+  "When non-nil, OSC 133 A;k=s or A;k=c has just been received. This
+variable stores the point at the time this happened.")
+
 (defun mistty-osc133 (_ osc-seq)
   "Handle OSC 133 codes.
 
@@ -1628,36 +1633,60 @@ Everything else is ignored."
           (cell (mistty--term-eterm-prompt-cell mistty--eterm)))
       (mistty-log "OSC 133 %s" osc-seq)
       (pcase command-char
-        (?A ;; start a new command
-         ;; Overwrite any other prompt source.
-         (let* ((args (mistty--osc133-parse-args osc-seq))
-                (movement-type nil)
-                (left-key nil)
-                (right-key nil))
-           ;; eterm does not support clicks, so click_events is ignored.
-           (cond
-            ((equal "1" (cdr (assoc "special_key" args)))
-             (setq movement-type 'multiline
-                   left-key "\e[1;1u"
-                   right-key "\e[1u"))
-            (t
-             (pcase (cdr (assoc "cl" args))
-               ("line" (setq movement-type 'line))
-               ("m" (setq movement-type 'multiline))
-               ((or "v" "w") (setq movement-type 'vertical)))))
-           (mistty--register-prompt
-            'osc133 (mistty--scrolline-at-point)
-            :movement-type movement-type
-            :left-key left-key
-            :right-key right-key)))
+        ((or ?A ?N) ;; start a new command
+         (setq mistty--eterm-continue-prompt-opened nil)
+         (let ((args (mistty--osc133-parse-args osc-seq)))
+           (pcase (or (cdr (assoc "k" args)) "i")
+             ("i" ;; start the main (initial) prompt
+              (let* ((movement-type nil)
+                     (left-key nil)
+                     (right-key nil)
+                     (scrolline (mistty--scrolline-at-point)))
+                ;; eterm does not support clicks, so click_events is ignored.
+                (cond
+                 ((equal "1" (cdr (assoc "special_key" args)))
+                  (setq movement-type 'multiline
+                        left-key "\e[1;1u"
+                        right-key "\e[1u"))
+                 (t
+                  (pcase (cdr (assoc "cl" args))
+                    ("line" (setq movement-type 'line))
+                    ("m" (setq movement-type 'multiline))
+                    ((or "v" "w") (setq movement-type 'vertical)))))
+                (mistty--register-prompt
+                 'osc133 scrolline
+                 :movement-type movement-type
+                 :left-key left-key
+                 :right-key right-key)))
+             ((or "c" "s") ;; start a continuation or secondary prompt
+              (setq mistty--eterm-continue-prompt-opened (point))))))
+
+        (?P ;; mark the beginning of a prompt
+         (setq mistty--eterm-continue-prompt-opened nil)
+         (pcase (cdr (assoc "k" (mistty--osc133-parse-args osc-seq)))
+           ((or "c" "s") ;; start a continuation or secondary prompt
+            (setq mistty--eterm-continue-prompt-opened (point)))
+
+           ;; TODO: add support for right prompt P;k=r
+           ))
 
         (?B ;; end of prompt/start of user input
-         (when-let* ((prompt (mistty--get-prompt cell)))
-           (setf (mistty--prompt-user-input-start prompt)
-                 (cons (mistty--scrolline-at-point)
-                       (- (point) (pos-bol))))))
+         (if mistty--eterm-continue-prompt-opened
+             ;; end of continue prompt
+             (let ((bol (pos-bol)))
+               (when (and (>= (point) mistty--eterm-continue-prompt-opened bol)
+                          (> (point) bol))
+                 (put-text-property bol (point) 'category 'mistty--category-continue-prompt))
+               (setq mistty--eterm-continue-prompt-opened nil))
+
+           ;; end of main prompt
+           (when-let* ((prompt (mistty--get-prompt cell)))
+             (setf (mistty--prompt-user-input-start prompt)
+                   (cons (mistty--scrolline-at-point)
+                         (- (point) (pos-bol)))))))
 
         (?C ;; start of command output
+         (setq mistty--eterm-continue-prompt-opened nil)
          (when-let* ((prompt (mistty--get-prompt cell)))
            (when (eq 'osc133 (mistty--prompt-source prompt))
              (mistty-log "Closed %s prompt #%s [%s-]"

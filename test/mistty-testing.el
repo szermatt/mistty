@@ -152,11 +152,19 @@ the symbol of the expected issues, in order.")
 (cl-defmacro mistty-deftest (name (&key shell type selected term-size turtles slow features) &body body)
   "Declare multi-shell, multi-terminal emulator tests with a mistty buffer.
 
-To select multiple shells, pass a list to the :shell argument containing
-the symbol of the shell (bash, fish, zsh, nushell, ipython) instead of a
-single symbol.
+To select one or more shells, pass a list to the :shell argument
+containing the symbol of the shell (bash, fish, zsh, nushell, ipython)
+instead of a single symbol.
 
 For example: :shell (bash zsh fish)
+
+If there is more than one test, multiple variant of the test are created
+with the shell name appended to it, separated by a slash. For example to
+run my-test on bash and zsh, two tests are created, my-test/bash and
+my-test/zsh.
+
+The name of the shell is added as a tag to the test that runs with this
+shell.
 
 To initialize the shell, replace the symbol with a list containing the
 symbol and then one or more init sequences to be concatenated together.
@@ -167,7 +175,16 @@ To select multiple terminal types, pass a list to the :type argument.
 
 For example: :type (eterm alacritty)
 
+If there is more than one terminal type to run on, multiple variant of
+the test are created with the terminal type appended to it, separated by
+a slash. For example to run my-test on eterm and alacritty, two tests
+are created, my-test/eterm and my-test/alacritty.
+
+The name of the terminal type is added as a tag to the test that runs
+with this terminal type.
+
 If :turtles is non-nil, run a turtles test with the mistty instance.
+This also adds the tag :turtles.
 
 If :slow is non nil, tag the test as slow
 
@@ -184,7 +201,8 @@ that will generate one identical test per shell."
                           ((eq type 'all) '(alacritty eterm))
                           ((listp type) type)
                           (t (list type))))
-              (tags (if slow (quote '(:slow)) nil))
+              (tags (append (when slow '(:slow))
+                            (when turtles '(:turtles))))
               (multitype (length> type 1))
               (features (append (if (and (not (null features)) (symbolp features))
                                     (list features)
@@ -199,13 +217,18 @@ that will generate one identical test per shell."
                    (test-name (mistty--testing-test-name
                                name
                                (when multishell shell-name)
-                               (when multitype type))))
+                               (when multitype type)))
+                   (tags (append tags
+                                 (when (symbolp shell-name)
+                                   (list shell-name))
+                                 (when (symbolp type)
+                                   (list type)))))
               (if (null (delq t (mapcar #'featurep features)))
                   `(,(if turtles 'turtles-ert-deftest 'ert-deftest)
                     ,test-name
                     ,(if turtles '(:instance 'mistty) ())
                     :tags
-                    ,tags
+                    ,(when tags `(quote ,tags))
                     ,(if shell-name
                          `(mistty-with-test-buffer
                               (:shell ,shell-name :type ,type

@@ -50,11 +50,12 @@ still use `yank` or the different completions at point, but you cannot
 do a search-and-replace.
 
 MisTTY works well with Bash and ZSH, but it is especially well suited
-to running [Fish](https://fishshell.com). With Fish, you get
+to running [Fish](https://fishshell.com) and
+[nushell](https://www.nushell.sh/). With these, you get
 autosuggestion, completion in full colors, directory tracking with
 OSC7, and prompt detection with OSC133 out of the box. [Other shells
-can be configured to support
-all that](https://mistty.readthedocs.io/en/latest/shells.html)
+can be configured to support all
+that](https://mistty.readthedocs.io/en/latest/shells.html)
 
 Special configuration isn't absolutely needed, as MisTTY tries to
 support supports any terminal application in a reasonable way.

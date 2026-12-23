@@ -294,6 +294,56 @@ help MisTTY correctly identify your prompt. In particular, if you use
 a right prompt, marking it with ``OSC 133;P;k=r`` lets MisTTY identify
 it reliably instead of relying on heuristics.
 
+.. _nushell:
+
+Nushell
+-------
+
+A recent version of Nushell is preferable. Nushell marks prompts with
+OSC 133 and provides directory tracking with OSC 7 by default, so
+there's nothing that needs to be configured for nushell work well with
+MisTTy.
+
+Autosuggestions in Nushell
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:program:`nushell` autosuggestions work normally in MisTTY. However, the
+usual way of accepting an autosuggestion, pressing the right arrow
+key, is very inconvenient as this is bound to an Emacs point movement.
+
+The recommended way of accepting an autosuggestion in MisTTY is to
+type :kbd:`C-e`. This works in normal terminals as well.
+
+.. _autopair_nushell:
+
+Autopair in Nushell
+^^^^^^^^^^^^^^^^^^^
+
+.. index::
+   pair: variable; mistty-bracketed-paste-command-alist
+   pair: variable; mistty-bracketed-paste-default
+
+Nushell can be configured to insert the matching pair as you type
+them.
+
+This can be a problem for MisTTY, as it doesn't necessarily know
+whether you'd like Emacs command output to behave as if you typed
+them, with autopair, or as if you pasted them, using bracketed paste,
+without autopair.
+
+By default, MisTTY outputs well-known commands, such as `yank`, as
+paste, so without autopair and any others as typed commands, with
+autopair. This can be configured on a command-by-command basis with
+:kbd:`M-x configure-option mistty-bracketed-paste-command-alist` or
+globally with :kbd:`M-x configure-option
+mistty-bracketed-paste-default`
+
+If you set the default to true, to always use bracketed paste and to
+never have matching pairs, keep in mind that other application and
+other shells might handle bracketed paste differently. Under Bash, for
+example, if bracketed paste always on, newly-inserted text is always
+highlighted.
+
 .. _zsh:
 
 Zsh
@@ -442,7 +492,7 @@ prompts (``RPS1``) with ``P;k=r``:
  PS1=$PS1$'%{\e]133;B\a%}'
  PS2=$'%{\e]133;A;k=s\a%}'$PS2$'%{\e]133;B\a%}'
  # If you use a right prompt:
- RPS1=$'%{\e]133;P;k=r\a%}'$RPS1'
+ RPS1=$'%{\e]133;P;k=r\a%}'$RPS1
 
 If you suspect that your shell prompt may be causing problems, try
 configuring your shell to send out :ref:`OSC 133 codes <osc133>` to

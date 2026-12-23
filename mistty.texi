@@ -1223,7 +1223,7 @@ encounter issues with other completion packages.
 
 @code{completion-at-point} completes the text `around' the point.
 This is generally convenient, but gets confused by shell
-autosuggestions, available in Fish or ZSH.
+autosuggestions, available in Fish, ZSH and nushell.
 
 What if you typed “com” and the shell helpfully suggests “completion”?
 The buffer would look like: “com<>pletion”, with <> representing
@@ -1276,18 +1276,13 @@ other packages.
 @subsection Directory Tracking
 
 
-If you’re using @code{Bash} or @code{Fish} version 4 or later,
+If you’re using recent vernions of @code{Fish} @code{nushell}
 as a shell, you’ll discover that Emacs keeps track of the shell’s
 current directory, so commands like @code{M-x find-file} know where to
 start from.
 
 If you’re using any other shell, you’ll need to configure it to tell
 Emacs about its current directory, as described in @ref{2c,,Directory Tracking for Fish} and in @ref{2d,,Directory Tracking for Zsh}.
-
-@code{Bash} out-of-the-box directory tracking also doesn’t work in
-shells you start using @code{ssh} or @code{docker}. For that
-to work, the simplest solution is to start remote shells with
-TRAMP. (@ref{e,,Remote Shells with TRAMP})
 
 @node Remote Shells with TRAMP,Directory tracking and TRAMP,Directory Tracking,Usage
 @anchor{usage remote-shells}@anchor{e}@anchor{usage remote-shells-with-tramp}@anchor{2e}
@@ -1359,8 +1354,7 @@ Everything then just work out of the box, at least for Bash
 @end cartouche
 
 If you haven’t already, configure your shell to tell Emacs about
-directory changes, even @code{Bash}. This is described in
-@ref{31,,Directory Tracking for Bash}, in @ref{2c,,Directory Tracking for Fish}, and in @ref{2d,,Directory Tracking for Zsh}.
+directory changes. This is described in @ref{31,,Directory Tracking for Bash}, in @ref{2c,,Directory Tracking for Fish}, and in @ref{2d,,Directory Tracking for Zsh}.
 
 Once this is done, the shell sends out file: URLs that include the
 host name. By default, MisTTY will then use that to set the default
@@ -1429,7 +1423,7 @@ multiline support.
 @end itemize
 
 These keybindings are supported by recent versions of bash, zsh, fish,
-Python, and IPython.
+nushell, Python, and IPython.
 
 When interacting with applications that do not support some or all of
 these keybindings, operations may be limited. You will still be able
@@ -1584,6 +1578,9 @@ Starting with version 4.0.0, Fish sends out codes A, C and D
 automatically, but you still need to send out B at the end of your
 prompt.
 
+Starting with version 0.111, Nushell sends out codes A, C, D and P,
+for right prompt, so you don’t need to configure anything.
+
 `OSC 133;A[;<options>] ST' should be sent just before the start of a
 prompt, usually from a precmd function. Sending out this code allows
 MisTTY to know that user input is expected.
@@ -1677,7 +1674,7 @@ PS2='\[\e]133;A;k=s\007\]'$PS2'\[\e]133;B\007\]'
 PS1=$PS1$'%@{\e]133;B\a%@}'
 PS2=$'%@{\e]133;A;k=s\a%@}'$PS2$'%@{\e]133;B\a%@}'
 # If you use a right prompt:
-RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1$'%@{\e]133;B\a%@}'
+RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1
 @end example
 
 @end float
@@ -1702,7 +1699,6 @@ functions -c fish_right_prompt orig_fish_right_prompt
 function fish_right_prompt
   printf "\033]133;P;k=r\007"
   orig_fish_right_prompt
-  printf "\033]133;B\007"
 end
 @end example
 
@@ -1785,6 +1781,7 @@ prompt sections and tracking command completion.
 @menu
 * Bash:: 
 * Fish:: 
+* Nushell:: 
 * Zsh:: 
 * IPython:: 
 
@@ -1952,7 +1949,7 @@ If you forget to put the OSC sequences in PS1 or PS2 within
 @code{\[...\]}, Bash might be confused by the OSC sequences and you might
 have strange issues when exiting reverse-i-search.
 
-@node Fish,Zsh,Bash,Shells
+@node Fish,Nushell,Bash,Shells
 @anchor{shells fish}@anchor{3f}@anchor{shells id3}@anchor{40}
 @subsection Fish
 
@@ -2119,8 +2116,65 @@ help MisTTY correctly identify your prompt. In particular, if you use
 a right prompt, marking it with @code{OSC 133;P;k=r} lets MisTTY identify
 it reliably instead of relying on heuristics.
 
-@node Zsh,IPython,Fish,Shells
-@anchor{shells id4}@anchor{49}@anchor{shells zsh}@anchor{4a}
+@node Nushell,Zsh,Fish,Shells
+@anchor{shells id4}@anchor{49}@anchor{shells nushell}@anchor{4a}
+@subsection Nushell
+
+
+A recent version of Nushell is preferable. Nushell marks prompts with
+OSC 133 and provides directory tracking with OSC 7 by default, so
+there’s nothing that needs to be configured for nushell work well with
+MisTTy.
+
+@menu
+* Autosuggestions in Nushell:: 
+* Autopair in Nushell:: 
+
+@end menu
+
+@node Autosuggestions in Nushell,Autopair in Nushell,,Nushell
+@anchor{shells autosuggestions-in-nushell}@anchor{4b}
+@subsubsection Autosuggestions in Nushell
+
+
+@code{nushell} autosuggestions work normally in MisTTY. However, the
+usual way of accepting an autosuggestion, pressing the right arrow
+key, is very inconvenient as this is bound to an Emacs point movement.
+
+The recommended way of accepting an autosuggestion in MisTTY is to
+type @code{C-e}. This works in normal terminals as well.
+
+@node Autopair in Nushell,,Autosuggestions in Nushell,Nushell
+@anchor{shells autopair-in-nushell}@anchor{4c}@anchor{shells autopair-nushell}@anchor{4d}
+@subsubsection Autopair in Nushell
+
+
+@geindex variable; mistty-bracketed-paste-command-alist
+@geindex variable; mistty-bracketed-paste-default
+
+Nushell can be configured to insert the matching pair as you type
+them.
+
+This can be a problem for MisTTY, as it doesn’t necessarily know
+whether you’d like Emacs command output to behave as if you typed
+them, with autopair, or as if you pasted them, using bracketed paste,
+without autopair.
+
+By default, MisTTY outputs well-known commands, such as @cite{yank}, as
+paste, so without autopair and any others as typed commands, with
+autopair. This can be configured on a command-by-command basis with
+@code{M-x configure-option mistty-bracketed-paste-command-alist} or
+globally with @code{M-x configure-option
+mistty-bracketed-paste-default}
+
+If you set the default to true, to always use bracketed paste and to
+never have matching pairs, keep in mind that other application and
+other shells might handle bracketed paste differently. Under Bash, for
+example, if bracketed paste always on, newly-inserted text is always
+highlighted.
+
+@node Zsh,IPython,Nushell,Shells
+@anchor{shells id5}@anchor{4e}@anchor{shells zsh}@anchor{4f}
 @subsection Zsh
 
 
@@ -2141,7 +2195,7 @@ unexpected results if you yank text containing special characters.
 @end menu
 
 @node Autosuggestions in Zsh,Directory tracking in Zsh,,Zsh
-@anchor{shells autosuggestions-in-zsh}@anchor{4b}
+@anchor{shells autosuggestions-in-zsh}@anchor{50}
 @subsubsection Autosuggestions in Zsh
 
 
@@ -2154,7 +2208,7 @@ The recommended way of accepting an autosuggestion in MisTTY is to
 type @code{C-e}. This works in normal terminals as well.
 
 @node Directory tracking in Zsh,Multi-line prompts in Zsh,Autosuggestions in Zsh,Zsh
-@anchor{shells directory-tracking-in-zsh}@anchor{4c}@anchor{shells zsh-dirtrack}@anchor{2d}
+@anchor{shells directory-tracking-in-zsh}@anchor{51}@anchor{shells zsh-dirtrack}@anchor{2d}
 @subsubsection Directory tracking in Zsh
 
 
@@ -2173,7 +2227,7 @@ Such sequence are either ignored or understood by any well-behaved
 terminals, so you shouldn’t need to check the terminal.
 
 @node Multi-line prompts in Zsh,Autopair in Zsh,Directory tracking in Zsh,Zsh
-@anchor{shells multi-line-prompts-in-zsh}@anchor{4d}
+@anchor{shells multi-line-prompts-in-zsh}@anchor{52}
 @subsubsection Multi-line prompts in Zsh
 
 
@@ -2196,7 +2250,7 @@ where these are significant, you will need to remove trailing spaces
 using @code{C-d} or @code{DEL}.
 
 @node Autopair in Zsh,VI mode in Zsh,Multi-line prompts in Zsh,Zsh
-@anchor{shells autopair-in-zsh}@anchor{4e}@anchor{shells autopair-zsh}@anchor{4f}
+@anchor{shells autopair-in-zsh}@anchor{53}@anchor{shells autopair-zsh}@anchor{54}
 @subsubsection Autopair in Zsh
 
 
@@ -2222,7 +2276,7 @@ example, if bracketed paste always on, newly-inserted text is always
 highlighted.
 
 @node VI mode in Zsh,Fancy prompts in Zsh,Autopair in Zsh,Zsh
-@anchor{shells vi-mode-in-zsh}@anchor{50}
+@anchor{shells vi-mode-in-zsh}@anchor{55}
 @subsubsection VI mode in Zsh
 
 
@@ -2241,7 +2295,7 @@ fi
 @end example
 
 @node Fancy prompts in Zsh,,VI mode in Zsh,Zsh
-@anchor{shells fancy-prompts-in-zsh}@anchor{51}
+@anchor{shells fancy-prompts-in-zsh}@anchor{56}
 @subsubsection Fancy prompts in Zsh
 
 
@@ -2276,13 +2330,13 @@ preexec_functions+=(osc133_preexec)
 
 It is also recommended to mark the end of @code{PS1} with @code{B},
 secondary prompts (@code{PS2}) with @code{A;k=s} and @code{B}, and right
-prompts (@code{RPS1}) with @code{P;k=r} (and @code{B}):
+prompts (@code{RPS1}) with @code{P;k=r}:
 
 @example
 PS1=$PS1$'%@{\e]133;B\a%@}'
 PS2=$'%@{\e]133;A;k=s\a%@}'$PS2$'%@{\e]133;B\a%@}'
 # If you use a right prompt:
-RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1$'%@{\e]133;B\a%@}'
+RPS1=$'%@{\e]133;P;k=r\a%@}'$RPS1
 @end example
 
 If you suspect that your shell prompt may be causing problems, try
@@ -2290,7 +2344,7 @@ configuring your shell to send out @ref{35,,OSC 133 codes} to
 help MisTTY correctly identify your prompt.
 
 @node IPython,,Zsh,Shells
-@anchor{shells id5}@anchor{52}@anchor{shells ipython}@anchor{53}
+@anchor{shells id6}@anchor{57}@anchor{shells ipython}@anchor{58}
 @subsection IPython
 
 
@@ -2322,7 +2376,7 @@ output any continue prompt, or to output continue prompt marked with
 @code{OSC 133;A;k=c} and @code{OSC 133;B} (see @ref{35,,OSC 133}).
 
 @node Extending MisTTY,FAQ,Shells,Contents
-@anchor{extensions doc}@anchor{54}@anchor{extensions extending-mistty}@anchor{55}
+@anchor{extensions doc}@anchor{59}@anchor{extensions extending-mistty}@anchor{5a}
 @section Extending MisTTY
 
 
@@ -2337,7 +2391,7 @@ output any continue prompt, or to output continue prompt marked with
 @end menu
 
 @node Hooks,OSC Sequences,,Extending MisTTY
-@anchor{extensions hooks}@anchor{36}@anchor{extensions id1}@anchor{56}
+@anchor{extensions hooks}@anchor{36}@anchor{extensions id1}@anchor{5b}
 @subsection Hooks
 
 
@@ -2356,7 +2410,7 @@ output any continue prompt, or to output continue prompt marked with
 @end menu
 
 @node mistty-mode-hook,mistty-interactive-insert-hook,,Hooks
-@anchor{extensions mistty-mode-hook}@anchor{57}
+@anchor{extensions mistty-mode-hook}@anchor{5c}
 @subsubsection mistty-mode-hook
 
 
@@ -2388,7 +2442,7 @@ you could do:
 @geindex hook; mistty-interactive-interactive
 
 @node mistty-interactive-insert-hook,mistty-after-process-start-hook,mistty-mode-hook,Hooks
-@anchor{extensions mistty-interactive-insert-hook}@anchor{58}
+@anchor{extensions mistty-interactive-insert-hook}@anchor{5d}
 @subsubsection mistty-interactive-insert-hook
 
 
@@ -2412,7 +2466,7 @@ prefer to trigger the auto-completion UI yourself by adding your own
 function to this hook and turning the above option off.
 
 @node mistty-after-process-start-hook,mistty-after-process-end-hook,mistty-interactive-insert-hook,Hooks
-@anchor{extensions mistty-after-process-start-hook}@anchor{59}
+@anchor{extensions mistty-after-process-start-hook}@anchor{5e}
 @subsubsection mistty-after-process-start-hook
 
 
@@ -2423,7 +2477,7 @@ usually a shell. The process itself is available as
 typically empty, as no output from the process has been processed.
 
 @node mistty-after-process-end-hook,mistty-entered-fullscreen-hook,mistty-after-process-start-hook,Hooks
-@anchor{extensions mistty-after-process-end-hook}@anchor{5a}
+@anchor{extensions mistty-after-process-end-hook}@anchor{5f}
 @subsubsection mistty-after-process-end-hook
 
 
@@ -2442,7 +2496,7 @@ the shell exits successfully, with @code{mistty-kill-buffer} or
 @end example
 
 @node mistty-entered-fullscreen-hook,mistty-left-fullscreen-hook,mistty-after-process-end-hook,Hooks
-@anchor{extensions mistty-entered-fullscreen-hook}@anchor{5b}
+@anchor{extensions mistty-entered-fullscreen-hook}@anchor{60}
 @subsubsection mistty-entered-fullscreen-hook
 
 
@@ -2454,7 +2508,7 @@ terminal zone is limited to inserts and single-line deletes at the
 cursor.
 
 @node mistty-left-fullscreen-hook,mistty-prompt-opened-hook,mistty-entered-fullscreen-hook,Hooks
-@anchor{extensions mistty-left-fullscreen-hook}@anchor{5c}
+@anchor{extensions mistty-left-fullscreen-hook}@anchor{61}
 @subsubsection mistty-left-fullscreen-hook
 
 
@@ -2467,7 +2521,7 @@ the changes to the terminal application (and falling back to limited
 editing at the cursor outside of prompts).
 
 @node mistty-prompt-opened-hook,mistty-command-started-hook,mistty-left-fullscreen-hook,Hooks
-@anchor{extensions mistty-prompt-opened-hook}@anchor{5d}
+@anchor{extensions mistty-prompt-opened-hook}@anchor{62}
 @subsubsection mistty-prompt-opened-hook
 
 
@@ -2482,7 +2536,7 @@ with point at the beginning of the prompt. Note that the prompt might
 still be empty at the time this hook is called.
 
 @node mistty-command-started-hook,mistty-command-finished-hook,mistty-prompt-opened-hook,Hooks
-@anchor{extensions mistty-command-started-hook}@anchor{5e}
+@anchor{extensions mistty-command-started-hook}@anchor{63}
 @subsubsection mistty-command-started-hook
 
 
@@ -2498,7 +2552,7 @@ hook functions receive one argument, @code{CMDLINE}, which is either
 (through @code{cmdline_url}).
 
 @node mistty-command-finished-hook,mistty-secondary-mode-changed-hook,mistty-command-started-hook,Hooks
-@anchor{extensions mistty-command-finished-hook}@anchor{5f}
+@anchor{extensions mistty-command-finished-hook}@anchor{64}
 @subsubsection mistty-command-finished-hook
 
 
@@ -2524,7 +2578,7 @@ On Emacs 30 and later, this hook contains
 notifications when commands complete (see @ref{35,,OSC 133}).
 
 @node mistty-secondary-mode-changed-hook,,mistty-command-finished-hook,Hooks
-@anchor{extensions mistty-secondary-mode-changed-hook}@anchor{60}
+@anchor{extensions mistty-secondary-mode-changed-hook}@anchor{65}
 @subsubsection mistty-secondary-mode-changed-hook
 
 
@@ -2541,7 +2595,7 @@ returned by @code{mistty-secondary-mode} (@code{dead},
 or @code{full}).
 
 @node OSC Sequences,Writing Your Own Commands,Hooks,Extending MisTTY
-@anchor{extensions ext-osc}@anchor{61}@anchor{extensions osc-sequences}@anchor{62}
+@anchor{extensions ext-osc}@anchor{66}@anchor{extensions osc-sequences}@anchor{67}
 @subsection OSC Sequences
 
 
@@ -2583,7 +2637,7 @@ same argument.
 @end itemize
 
 @node Writing Your Own Commands,Terminal Keymap,OSC Sequences,Extending MisTTY
-@anchor{extensions custom-commands}@anchor{63}@anchor{extensions writing-your-own-commands}@anchor{64}
+@anchor{extensions custom-commands}@anchor{68}@anchor{extensions writing-your-own-commands}@anchor{69}
 @subsection Writing Your Own Commands
 
 
@@ -2719,7 +2773,7 @@ focused Emacs frame.
 @end table
 
 @node Terminal Keymap,Auto-complete,Writing Your Own Commands,Extending MisTTY
-@anchor{extensions term-keymap}@anchor{65}@anchor{extensions terminal-keymap}@anchor{66}
+@anchor{extensions term-keymap}@anchor{6a}@anchor{extensions terminal-keymap}@anchor{6b}
 @subsection Terminal Keymap
 
 
@@ -2778,7 +2832,7 @@ that simulates rxvt, you might do:
 distribution; it’s only available on github@footnote{https://github.com/szermatt/mistty/tree/master/extras}.
 
 @node Auto-complete,Long-running commands,Terminal Keymap,Extending MisTTY
-@anchor{extensions auto-complete}@anchor{67}@anchor{extensions autocomplete}@anchor{27}
+@anchor{extensions auto-complete}@anchor{6c}@anchor{extensions autocomplete}@anchor{27}
 @subsection Auto-complete
 
 
@@ -2802,7 +2856,7 @@ should be possible to build a custom bridge between this hook and the
 auto-completion package.
 
 @node Long-running commands,,Auto-complete,Extending MisTTY
-@anchor{extensions long-running-commands}@anchor{68}@anchor{extensions lrc}@anchor{2a}
+@anchor{extensions long-running-commands}@anchor{6d}@anchor{extensions lrc}@anchor{2a}
 @subsection Long-running commands
 
 
@@ -2889,7 +2943,7 @@ Here’s an example of code that would detect
 @end example
 
 @node FAQ,Contributing,Extending MisTTY,Contents
-@anchor{faq doc}@anchor{69}@anchor{faq faq}@anchor{6a}
+@anchor{faq doc}@anchor{6e}@anchor{faq faq}@anchor{6f}
 @section FAQ
 
 
@@ -3164,11 +3218,11 @@ configure this behavior on a command-by-command basis with
 or globally with @code{M-x configure-option
 mistty-bracketed-paste-default}
 
-For details, see  @ref{45,,Autopair in Fish} or @ref{4f,,Autopair in Zsh}
+For details, see  @ref{45,,Autopair in Fish} or @ref{54,,Autopair in Zsh}
 @end quotation
 
 @node Contributing,,FAQ,Contents
-@anchor{contrib doc}@anchor{6b}@anchor{contrib contributing}@anchor{6c}
+@anchor{contrib doc}@anchor{70}@anchor{contrib contributing}@anchor{71}
 @section Contributing
 
 
@@ -3182,7 +3236,7 @@ For details, see  @ref{45,,Autopair in Fish} or @ref{4f,,Autopair in Zsh}
 @end menu
 
 @node Reporting issues,Suggesting features,,Contributing
-@anchor{contrib reporting}@anchor{3}@anchor{contrib reporting-issues}@anchor{6d}
+@anchor{contrib reporting}@anchor{3}@anchor{contrib reporting-issues}@anchor{72}
 @subsection Reporting issues
 
 
@@ -3266,7 +3320,7 @@ anything private, and include it into the issue.
 @end itemize
 
 @node Suggesting features,Asking questions,Reporting issues,Contributing
-@anchor{contrib discussion}@anchor{6e}@anchor{contrib suggesting-features}@anchor{6f}
+@anchor{contrib discussion}@anchor{73}@anchor{contrib suggesting-features}@anchor{74}
 @subsection Suggesting features
 
 
@@ -3274,14 +3328,14 @@ Please create a new discussion@footnote{https://github.com/szermatt/mistty/discu
 feature suggestions to the Issue Tracker@footnote{https://github.com/szermatt/mistty/issues}.
 
 @node Asking questions,Code contributions,Suggesting features,Contributing
-@anchor{contrib asking-questions}@anchor{70}
+@anchor{contrib asking-questions}@anchor{75}
 @subsection Asking questions
 
 
 Start a new discussion@footnote{https://github.com/szermatt/mistty/discussions} with your question in the General category.
 
 @node Code contributions,Documentation contributions,Asking questions,Contributing
-@anchor{contrib code-contributions}@anchor{71}
+@anchor{contrib code-contributions}@anchor{76}
 @subsection Code contributions
 
 
@@ -3304,7 +3358,7 @@ fixes with “fix: “, refactorings with “refactor: ” and tests with
 “test: “.
 
 @node Documentation contributions,,Code contributions,Contributing
-@anchor{contrib documentation-contributions}@anchor{72}@anchor{contrib eldev}@anchor{73}
+@anchor{contrib documentation-contributions}@anchor{77}@anchor{contrib eldev}@anchor{78}
 @subsection Documentation contributions
 
 

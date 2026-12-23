@@ -884,7 +884,7 @@ Autosuggestions
 
 ``completion-at-point`` completes the text *around* the point.
 This is generally convenient, but gets confused by shell
-autosuggestions, available in Fish or ZSH.
+autosuggestions, available in Fish, ZSH and nushell.
 
 What if you typed "com" and the shell helpfully suggests "completion"?
 The buffer would look like: "com<>pletion", with <> representing
@@ -928,7 +928,7 @@ other packages.
 Directory Tracking
 ------------------
 
-If you're using :program:`Bash` or :program:`Fish` version 4 or later,
+If you're using recent vernions of :program:`Fish` :program:`nushell`
 as a shell, you'll discover that Emacs keeps track of the shell's
 current directory, so commands like :kbd:`M-x find-file` know where to
 start from.
@@ -937,11 +937,6 @@ If you're using any other shell, you'll need to configure it to tell
 Emacs about its current directory, as described in :ref:`Directory
 Tracking for Fish <fish_dirtrack>` and in :ref:`Directory Tracking for
 Zsh <zsh_dirtrack>`.
-
-:program:`Bash` out-of-the-box directory tracking also doesn't work in
-shells you start using :program:`ssh` or :program:`docker`. For that
-to work, the simplest solution is to start remote shells with
-TRAMP. (:ref:`remote_shells`)
 
 .. _remote_shells:
 
@@ -1010,10 +1005,10 @@ it is possible to make that work, as described below.
    4.4 and later. (:ref:`bash_dirtrack`)
 
 If you haven't already, configure your shell to tell Emacs about
-directory changes, even :program:`Bash`. This is described in
-:ref:`Directory Tracking for Bash <bash_dirtrack>`, in :ref:`Directory
-Tracking for Fish <fish_dirtrack>`, and in :ref:`Directory Tracking for
-Zsh <zsh_dirtrack>`.
+directory changes. This is described in :ref:`Directory Tracking for
+Bash <bash_dirtrack>`, in :ref:`Directory Tracking for Fish
+<fish_dirtrack>`, and in :ref:`Directory Tracking for Zsh
+<zsh_dirtrack>`.
 
 Once this is done, the shell sends out file: URLs that include the
 host name. By default, MisTTY will then use that to set the default
@@ -1067,7 +1062,7 @@ keybindings in a common way, that is:
 
 
 These keybindings are supported by recent versions of bash, zsh, fish,
-Python, and IPython.
+nushell, Python, and IPython.
 
 When interacting with applications that do not support some or all of
 these keybindings, operations may be limited. You will still be able
@@ -1214,6 +1209,9 @@ to configure most shells to send out OSC 133 codes.
 Starting with version 4.0.0, Fish sends out codes A, C and D
 automatically, but you still need to send out B at the end of your
 prompt.
+
+Starting with version 0.111, Nushell sends out codes A, C, D and P,
+for right prompt, so you don't need to configure anything.
 
 *OSC 133;A[;<options>] ST* should be sent just before the start of a
 prompt, usually from a precmd function. Sending out this code allows

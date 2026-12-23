@@ -142,6 +142,21 @@
   (mistty-send-and-wait-for-prompt)
   (should (equal (concat tramp-prefix "/") default-directory)))
 
+(mistty-deftest mistty-test-osc7/nushell (:shell nushell :type all)
+  ;; nushell sends osc7 codes by default as part of every prompt. This
+  ;; makes sure these are handled correctly.
+  (ert-with-temp-directory dir1
+    (ert-with-temp-directory dir2
+      (mistty--send-string mistty-proc (concat "cd '" dir1 "'"))
+      (mistty-send-and-wait-for-prompt)
+
+      (should (equal dir1 default-directory))
+
+      (mistty--send-string mistty-proc (concat "cd '" dir2 "'"))
+      (mistty-send-and-wait-for-prompt)
+
+      (should (equal dir2 default-directory)))))
+
 (defun mistty-test-send-osc7 (host path)
   (mistty--send-string
    mistty-proc

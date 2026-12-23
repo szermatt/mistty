@@ -1,6 +1,34 @@
 # Changelog
 
-## [2.5.0] - 2016-12-11
+## [2.6.0] - 2026-12-24
+
+### Changed
+
+- Organize MisTTY customization options into subgroups ([`00dd158`](https://github.com/szermatt/mistty/commit/00dd158))
+- Turn on support for auto completion by default ([`2c1bd58`](https://github.com/szermatt/mistty/commit/2c1bd58))
+- Enable click-to-move by default, when allowed by OSC 133 ([`43d2eec`](https://github.com/szermatt/mistty/commit/43d2eec))
+- Hide the right prompt while editing in the terminal zone ([`3ca3142`](https://github.com/szermatt/mistty/commit/3ca3142))
+- Implement DEC Private mode 2026 for `alacritty` and `eterm` ([`2fbaa60`](https://github.com/szermatt/mistty/commit/2fbaa60))
+
+### Added
+
+- Support `abbrev-mode` expansion directly in the terminal zone without extra configuration ([#68](https://github.com/szermatt/mistty/issues/68)) ([`1d7842f`](https://github.com/szermatt/mistty/commit/1d7842f))
+- Add support for Nushell ([`1873f13`](https://github.com/szermatt/mistty/commit/1873f13), [`97c1935`](https://github.com/szermatt/mistty/commit/97c1935), [`dd3b973`](https://github.com/szermatt/mistty/commit/dd3b973), [`0f3a021`](https://github.com/szermatt/mistty/commit/0f3a021))
+- Extend OSC 133 support ([`1b15e00`](https://github.com/szermatt/mistty/commit/1b15e00), [`a489976`](https://github.com/szermatt/mistty/commit/a489976), [`e023773`](https://github.com/szermatt/mistty/commit/e023773)):
+  - right prompts (`P;k=r`)
+  - continuation/secondary prompts (`A;k=c`, `A;k=s`)
+  - `A;special_key=1`, `A;cl=line`, `A;cl=m`, `A;cl=v`, `A;cl=w`, to configure cursor movements ([`e4dc095`](https://github.com/szermatt/mistty/commit/e4dc095))
+  - `C;cmdline`, in addition to `C;cmdline_url` ([`b92e444`](https://github.com/szermatt/mistty/commit/b92e444))
+
+### Fixed
+
+- Avoid TRAMP overwriting `TERM` with `"dumb"` ([`12841ee`](https://github.com/szermatt/mistty/commit/12841ee))
+- Prevent cursor movement and deletion from going before the start of user input  ([`be9a3ad`](https://github.com/szermatt/mistty/commit/be9a3ad))
+- Ensure MisTTY hooks never run with `inhibit-modification-hooks` or `inhibit-read-only` set, so buffer edits made by hooks are not lost ([`7005242`](https://github.com/szermatt/mistty/commit/7005242), [`958228e`](https://github.com/szermatt/mistty/commit/958228e))
+- Include the hook name in error messages when a hook fails ([`21fc432`](https://github.com/szermatt/mistty/commit/21fc432))
+- Avoid errors when a possible prompt cannot be realized or is not yet active ([`bd0823d`](https://github.com/szermatt/mistty/commit/bd0823d))
+
+## [2.5.0] - 2026-12-11
 
 This release adds support for replaying changes outside of prompts. Replay is limited to the current position, so yank, deletion, and completion at point work, but search-and-replace doesn't.
 
@@ -335,6 +363,7 @@ _This release introduces a new recommended terminal backend based on [Alacritty]
 
 _Initial release._
 
+[2.6.0]: https://github.com/szermatt/mistty/releases/tag/2.6.0
 [2.5.0]: https://github.com/szermatt/mistty/releases/tag/2.5.0
 [2.4.1]: https://github.com/szermatt/mistty/releases/tag/2.4.1
 [2.4.0]: https://github.com/szermatt/mistty/releases/tag/2.4.0

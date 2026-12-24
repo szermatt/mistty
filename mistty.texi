@@ -20,7 +20,7 @@
 
 @copying
 @quotation
-MisTTY 2.5.1snapshot
+MisTTY 2.6.0
 
 Stephane Zermatten
 

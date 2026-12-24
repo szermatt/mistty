@@ -21,7 +21,7 @@
 ;;; Code:
 
 (defgroup mistty nil
-  "Shell/Comint alternative with a real terminal."
+  "Alacritty-based terminal that lets you use Emacs commands in the terminal."
   :group 'shell)
 
 (defgroup mistty-appearance nil
@@ -33,7 +33,7 @@
   :group 'mistty)
 
 (defgroup mistty-editing nil
-  "Prompt editing, syncing, completion for MisTTY."
+  "Prompt editing, syncing, and completion for MisTTY."
   :group 'mistty)
 
 (defgroup mistty-tramp nil
@@ -61,16 +61,16 @@
 
 NOTE: Bash detecting that it's running under Emacs only works when using
 term.el as Bash wants the TERM env variable to be set to eterm. When
-using the module, only OSC7 work for directory tracking.
+using the module, only OSC 7 works for directory tracking.
 
-You can set set this if:
+You can set this if:
  - you're stuck using a very old version of Bash (4.3 or older)
- - you don't want to set up directory tracking using OSC7
+ - you don't want to set up directory tracking using OSC 7
    as described in the manual
 
 When set, MisTTY sets the EMACS env variable, which Bash 4.3 and
 older check to decide whether to send out directory tracking
-information. (Newer version check INSIDE_EMACS instead.)
+information. (Newer versions check INSIDE_EMACS instead.)
 
 As this is usually host-specific, it can be set as a
 connection-local variable. This might be useful when connecting
@@ -97,7 +97,7 @@ For example:
 Each element should be a string of the form \"VAR=value\" to be
 added to `process-environment' when starting the terminal process.
 
-The default, \\='(\"COLORTERM=truecolor\") lets some applications know
+The default, \\='(\"COLORTERM=truecolor\"), lets some applications know
 that the terminal supports 24bit colors.
 
 This variable can be set as a connection-local variable when using
@@ -111,11 +111,11 @@ value set by `mistty-alacritty-term-name' or `mistty-set-EMACS'."
 (defcustom mistty-multi-line-continue-prompts
   '("^    *\\.\\.\\.: " ; ipython
     )
-  "Regexp used to identify multi-line command prompts.
+  "Regexps used to identify multi-line command prompts.
 
-These regexps identifies prompts that tell the user that they can
+These regexps identify prompts that tell the user that they can
 type more, while still allowing them to edit what's above. MisTTY
-uses these regexps to identify sections of texts it should ignore
+uses these regexps to identify sections of text it should ignore
 when editing.
 
 Note that bash \"> \" is not a continuation prompt, with this
@@ -131,7 +131,7 @@ the MisTTY manual."
   :type '(list regexp))
 
 (defcustom mistty-allow-tramp-paths t
-  "If true, allow generating TRAMP paths as shell-specified directory.
+  "If non-nil, allow generating TRAMP paths from shell-specified directories.
 
 This affects directories set using OSC 7, which can then build
 TRAMP remote paths based on the hostname specified in the file://
@@ -160,7 +160,7 @@ The values can also be nil to disable directory tracking for that
 specific host.
 
 Note that for the ssh method, it's often easier to add the
-configuration option you need to a host to ~/.ssh/config."
+configuration option you need for a host to ~/.ssh/config."
   :group 'mistty-tramp
   :type '(alist :key-type (string :tag "Host")
                 :value-type (choice (string :tag "TRAMP Path")
@@ -206,20 +206,20 @@ It must be a single key or key combination reported by `read-key', not a
 key sequence.
 
 It's also possible to exit keyboard capture with the mouse, clicking
-anywhere, or programatically by calling `mistty-exit-capture-keyboard'."
+anywhere, or programmatically by calling `mistty-exit-capture-keyboard'."
   :group 'mistty-input
   :type 'key)
 
 (defcustom mistty-alacritty-osc52 'only-copy
-  "Allow sharing data through clipboard.
+  "Allow sharing data through the clipboard.
 
 This option controls the ability of applications running on the terminal
-to clipboard to share text (copy) or to request text (paste).
+to use the clipboard to share text (copy) or request text (paste).
 
 This is mapped to the kill ring. Text sent by terminals using
 OSC52 (copy) is added to the kill ring and made available to `yank' and
-`yank-pop'. Text requested by terminal using OSC52 (paste) is the same
-as what a `yank' operation would return, that is, usually, text form
+`yank-pop'. Text requested by terminals using OSC52 (paste) is the same
+as what a `yank' operation would return, that is, usually, text from
 either the Emacs kill ring or the system clipboard.
 
 By default the terminal can share text (copy) to be added to the Emacs
@@ -232,7 +232,7 @@ Valid values for this option are:
 - nil or anything else turns off osc52 support entirely
 
 Note that only OSC 52 clipboard (c) sharing is supported; requests for
-the any other target (p, q, s, 0-7) are ignored.
+any other target (p, q, s, 0-7) are ignored.
 
 Setting this option doesn't affect running terminals. It only changes
 terminals created after the option was changed.
@@ -254,7 +254,7 @@ or alacritty-direct to get full 24bit color support.
 See https://github.com/alacritty/alacritty/blob/master/INSTALL.md#terminfo
 
 For backward compatibility or if you often log into other hosts that
-don't have alacritty installed, you may want set it to xterm-256color or
+don't have alacritty installed, you may want to set it to xterm-256color or
 even xterm.
 
 If this is nil, MisTTY checks whether the alacritty terminfo is present
@@ -298,17 +298,17 @@ terminals."
   "Hook run when unknown OSC sequences have been received.
 
 This hook is run on the `term-mode' buffer. It is passed the OSC code as
-a string and the content of OSC sequence - everything between OSC (ESC
-]) and ST (ESC \\ or \\a) and may choose to handle them.
+a string and the content of the OSC sequence - everything between OSC
+(ESC ]) and ST (ESC \\ or \\a) - and may choose to handle them.
 
-The current buffer a`term-mode' buffer. The hook is allowed to
-modify it, to add text properties, for example. In such case,
+The current buffer is a `term-mode' buffer. The hook is allowed to
+modify it, to add text properties, for example. In such a case,
 consider using `mistty-register-text-properties'.
 
 Most handlers written for the ansi-osc package (Emacs 29) should
 work here as well.
 
-If you add here a handler that sets a buffer-local variable,
+If you add a handler here that sets a buffer-local variable,
 consider adding that variable to `mistty-variables-to-copy' so
 that its value is available in the main MisTTY buffer, not just
 the terminal buffer.
@@ -320,7 +320,7 @@ terminals."
 
 (declare-function mistty-call-term-mode-hook "mistty")
 (defcustom mistty-term-mode-hook (list #'mistty-call-term-mode-hook)
-  "Hook run in in `term-mode' buffers created by MisTTY.
+  "Hook run in `term-mode' buffers created by MisTTY.
 
 This hook overrides `term-mode-hook' for term buffers started by MisTTY
 to allow configuring MisTTY's term buffers differently from normal term
@@ -329,13 +329,13 @@ buffers.
 The default includes `mistty-call-term-mode-hook', which calls the
 original `term-mode-hook'.
 
-If you'd like to have completely different configuration for normal `term-mode'
-buffers and `term-mode' buffers started by Mistty, call:
+If you'd like to have a completely different configuration for normal
+`term-mode' buffers and `term-mode' buffers started by MisTTY, call:
 
   (remove-hook \\='mistty-term-mode-hook \\='mistty-call-term-mode-hook)
 
 You might want to execute the above command as well if you have reasons
-to think that some `term-mode' customization are interfering with MisTTY's
+to think that some `term-mode' customizations are interfering with MisTTY's
 operations.
 
 This option only works on eterm terminals. It has no effect on alacritty
@@ -347,7 +347,7 @@ terminals."
   "The command MisTTY should use to start a shell.
 
 This should either be a single string, containing the name of an
-executable, or a list of string containing the name of the
+executable, or a list of strings containing the name of the
 executable followed by any command-line arguments.
 
 This is used by `mistty' and `mistty-create', when not given any
@@ -371,16 +371,16 @@ as a connection-local variable."
 
 The terminal emulator MisTTY uses can be either:
 
-- \\='eterm the pure elisp terminal that's part of Emacs. It's found in
-  eterm.el.
+- \\='eterm: the pure elisp terminal that's part of Emacs. It's found in
+  term.el.
 
-- \\='alacritty a modern terminal emulator implemented in Rust.
+- \\='alacritty: a modern terminal emulator implemented in Rust.
 
 Alacritty is more standard-compliant and supports more features than
 eterm, but it requires installing and loading an Emacs module.
 
 If this option is nil (auto), MisTTY uses alacritty if the module is
-available and otherwise fallback."
+available and otherwise falls back to eterm."
   :group 'mistty
   :type '(choice (const :tag "auto" nil)
                  (const :tag "eterm (built-in)" eterm)
@@ -389,12 +389,12 @@ available and otherwise fallback."
 (defcustom mistty-variables-to-copy
   '(default-directory
     ansi-osc-window-title)
-  "List of buffer-local variables to copy from term-mode buffer.
+  "List of buffer-local variables to copy from the `term-mode' buffer.
 
-These variable are copied from the term-mode buffer used by eterm
-terminals to the mistty-mode buffer when these buffers are synced.
+These variables are copied from the `term-mode' buffer used by eterm
+terminals to the `mistty-mode' buffer when these buffers are synced.
 
-These are typically variable set from OSC handlers, configured in
+These are typically variables set by OSC handlers, configured in
 `mistty-osc-handlers'. As OSC handlers run in the terminal
 buffer, they need to be copied to be available in the main MisTTY
 buffer.
@@ -406,14 +406,14 @@ This option is ignored for alacritty terminals."
 (defcustom mistty-positional-keys "\t\C-d\C-w\C-t\C-k\C-y"
   "Set of control characters that are defined as positional.
 
-A key is defined as positional if it traditionally have an effect
+A key is defined as positional if it traditionally has an effect
 that modifies what is displayed on the terminal in a way that
 depends on where the cursor is on the terminal.
 
-Graphical characters are always considered positional, so don't
+Graphical characters are always considered positional, so they don't
 appear on this list.
 
-MisTTY moves the cursor to the point and before sending a
+MisTTY moves the cursor to point before sending a
 positional key to the terminal."
   :type '(string)
   :group 'mistty-editing)
@@ -424,7 +424,7 @@ positional key to the terminal."
 
 This makes the synced region visible, which is useful as
 modifications made inside of the synced region are treated
-differently from modifications made inside of the synced region.
+differently from modifications made outside of the synced region.
 
 This can also be turned on and off on a per-buffer basis using
 `mistty-fringe-mode'."
@@ -438,13 +438,13 @@ This can also be turned on and off on a per-buffer basis using
                (mistty-fringe-mode (if val nil -1)))))))
 
 (defcustom mistty-skip-empty-spaces t
-  "If non-nil the cursor skips over empty spaces like the shell does.
+  "If non-nil, the cursor skips over empty spaces like the shell does.
 
 With this option set, MisTTY attempts to reproduce the jumps the
 shell does when moving around a prompt that contains empty
 spaces, such as the indentation spaces fish adds.
 
-It also prevents the buffer from entering the right prompt or empty
+It also prevents the cursor from entering the right prompt or empty
 lines at the end of the buffer."
   :type '(boolean)
   :group 'mistty-editing)
@@ -454,19 +454,19 @@ lines at the end of the buffer."
 
 Elements of this list should be either strings or functions
 returning strings. `mistty-create' evaluates each one in order to
-create the full buffer name, then adds * around and possible <1>
-<2> to make them unique.
+create the full buffer name, then adds * around it and possibly <1>,
+<2>, etc. to make it unique.
 
-By default, for non-TRAMP buffers, this the default is usually
-just \"*mistty*\". If connected to another host, it could become
+By default, for non-TRAMP buffers, this is usually just \"*mistty*\".
+If connected to another host, it could become
 \"*mistty@myhost.example\". If using the sudo method, it could
 become \"*mistty-root*\".
 
 The functions on this list should look at the current
-environment, primarily, `default-directory' and
+environment, primarily `default-directory' and
 `mistty-shell-command', set to the current command by
-`mistty-create', to make their choice. At the point this function
-is called, the buffer is not a mistty buffer yet and just has a
+`mistty-create', to make their choice. At the point these functions
+are called, the buffer is not a MisTTY buffer yet and just has a
 temporary name."
   :type '(repeat (choice string
                          (function-item mistty-buffer-name-shell)
@@ -479,7 +479,7 @@ temporary name."
   "Color of the left fringe or margin that highlights the synced region.
 
 On the terminal, a margin is created instead of a fringe. This
-face is used as well in such case.
+face is used as well in such a case.
 
 You can turn this off completely by setting
 `mistty-fringe-enabled'."
@@ -509,10 +509,10 @@ Set to 0 to disable truncation."
 (defcustom mistty-move-vertically-regexps
   '("^In \\[[0-9]+\\]: " ; ipython
     )
-  "Regexp that signals availability of vertical moves.
+  "Regexps that signal availability of vertical moves.
 
 MisTTY normally avoids moving vertically, because in many shells
-the up/down special-prompt navigate through history instead of moving the
+the up/down arrow keys navigate through history instead of moving the
 cursor.
 
 Vertical moves are turned on when a regexp on this list matches
@@ -538,7 +538,7 @@ the beginning of the terminal zone."
 
 These regexps are meant to detect modes in which shells turn off
 line editing in favor of direct interactions. The shell's reverse
-history search are typically such a mode.
+history search is typically such a mode.
 
 For entries that are simple strings or (current-line . \"regexp\"), the
 regexp applies to the line containing the point. They usually start with
@@ -560,19 +560,19 @@ terminal."
 (defcustom mistty-detect-foreign-overlays t
   "Treat some overlays as a sign of a long-running command.
 
-When this option is on, Mistty tracks overlays added to its
-buffer and enter long-running command mode when it sees an
+When this option is on, MisTTY tracks overlays added to its
+buffer and enters long-running command mode when it sees an
 overlay with a property listed in `mistty-foreign-overlay-properties'.
 
-This allows interactive editing feature to work
-such as filling-in templates, completion UIs, and CUA-style
+This allows interactive editing features to work,
+such as filling in templates, completion UIs, and CUA-style
 rectangle selection.
 
 Turn this option on if you'd like to use such a package or if
 auto-detection of long-running commands doesn't work for you.
 
 You might have to turn MisTTY on and off manually with
- `mistty-report-long-running-command'."
+`mistty-report-long-running-command'."
   :group 'mistty-editing
   :type '(boolean))
 
@@ -599,21 +599,21 @@ https://github.com/szermatt/mistty/issues/new so it can be
 integrated into the next version.
 
 If you're writing an interactive editing feature and would like
-it to be detected by MisTTY out of the boy, you might set the
-overlay property \\='mistty-long-runnning-command t. This avoids
-having to call `mistty-long-runnning-command'."
+it to be detected by MisTTY out of the box, you might set the
+overlay property \\='mistty-long-running-command t. This avoids
+having to call `mistty-long-running-command'."
   :type '(list symbol)
   :group 'mistty-editing)
 
 (defcustom mistty-wrap-capf-functions t
-  "Make `completion-at-point' functions work nice with autosuggestions.
+  "Make `completion-at-point' functions work nicely with autosuggestions.
 
 Shell autosuggestions and `completion-at-point' don't work well
 together: as the typical `completion-at-point' function looks
 around the point for the object to complete, it'll see the
 shell's autosuggestions and think that this is what the user
-typed. So if the used typed \"com\" and the shell autosuggestion
-is \"complete\", what's shown on the buffer \"com<point>plete\"
+typed. So if the user typed \"com\" and the shell autosuggestion
+is \"complete\", what's shown in the buffer is \"com<point>plete\"
 and naturally `completion-at-point' auto-completes \"complete\"
 not \"com\".
 
@@ -624,10 +624,10 @@ above, these wrapped functions only see \"com\" and complete
 that.
 
 This does mean that completion doesn't work exactly the same way
-as it normally does: it only see what's before the point - but
+as it normally does: it only sees what's before the point - but
 the resulting behavior is saner.
 
-Turn if off if you don't use a shell with autosuggestions and are
+Turn it off if you don't use a shell with autosuggestions and are
 annoyed by this difference."
   :group 'mistty-editing
   :type '(boolean))
@@ -636,14 +636,14 @@ annoyed by this difference."
   "Try to make auto-completion work.
 
 This option turns on a hack that attempts to make auto-completion
-work in the terminal region of MiSTTY buffers. This is known to
+work in the terminal region of MisTTY buffers. This is known to
 work at least with company and corfu at this time.
 
 Packages that offer auto-completion often insert a function into
 `post-command-hook' and run a function a while after a string of
 `self-insert-command' has run.
 
-This doesn't work in MisTTY terminal region, as keystrokes are
+This doesn't work in the MisTTY terminal region, as keystrokes are
 sent directly to the terminal and `self-insert-command' is just
 not used.
 
@@ -651,21 +651,21 @@ MisTTY offers the hook `mistty-interactive-insert-hook' that
 allows implementing auto-completion in the terminal region.
 
 This option turns on the simulation of `self-insert-command' and
-their pre and post hooks being called whenever that hook is
+its pre and post hooks being called whenever that hook is
 called. This is implemented by the function
 `mistty-simulate-self-insert-command'."
   :group 'mistty-editing
   :type '(boolean))
 
 (defcustom mistty-at-end 'kill-buffer-and-window
-  "Configures what to do when the process end.
+  "Configure what to do when the process ends.
 
 If the value is \\='kill-buffer, kill the buffer, but only if the process
 exited successfully and there was a successful interaction (the user
 sent a RET or EOF) in the buffer.
 
 If the value is \\='kill-buffer-and-window, also kill the containing
-window, unless it is the single frame of the window. This is the
+window, unless it is the only window of the frame. This is the
 default.
 
 If the value is nil or anything else, do nothing.
@@ -680,8 +680,8 @@ For more control, you can also add a function to
 (defcustom mistty-force-reuse-buffer-name t
   "Kill buffers with dead processes and reuse their names.
 
-When this option is non-nil, the command `mistty' attempts to avoid
-buffer number to rise unnecessarily by reusing buffers with the name it
+When this option is non-nil, the command `mistty' attempts to keep
+buffer numbers from rising unnecessarily by reusing buffers with the name it
 wants to use whose process is dead."
   :group 'mistty
   :type 'boolean)
@@ -690,16 +690,16 @@ wants to use whose process is dead."
   "Let terminal commands clear the work buffer.
 
 In normal operations, once buffer content has left the terminal zone,
-they cannot be modified by the application tied to the terminal.
+it cannot be modified by the application tied to the terminal.
 
 With this option set to non-nil, terminal applications can clear the
 whole buffer content, including history kept in the scrollback zone, by
 issuing reset (ESC C).
 
 In practice, this means that with this option set, the reset and clear
-command or a printf \"\\ec\" will clear the whole buffer.
+commands or a printf \"\\ec\" will clear the whole buffer.
 
-On alacritty terminal, changing the value of this option only affects
+On alacritty terminals, changing the value of this option only affects
 newly-created terminals."
   :group 'mistty
   :type 'boolean)
@@ -717,7 +717,7 @@ of place for some languages."
   :type 'string)
 
 (defcustom mistty-default-terminal-size nil
-  "Sets the size of the terminal backing MisTTY.
+  "Set the size of the terminal backing MisTTY.
 
 By default, MisTTY sets the terminal to a size that fits the windows the
 buffer is currently displayed in.
@@ -725,7 +725,7 @@ buffer is currently displayed in.
 If you prefer, you can instead give the terminal a fixed dimension, by
 setting this option to (cons WIDTH HEIGHT).
 
-This might be useful if you're running program that don't check the size
+This might be useful if you're running programs that don't check the size
 of the terminal before displaying. On the other hand, this might be
 confusing if you run programs that do check the size of the terminal,
 such as more.
@@ -756,7 +756,7 @@ strings inserted using bracketed paste. Fish, on the other hand, might
 try to match opening braces, causing havoc, unless the string is
 inserted using bracketed paste.
 
-Commands that insert strings, such as `yank' should definitely use
+Commands that insert strings, such as `yank', should definitely use
 bracketed paste, because that most closely matches what applications
 expect. Commands that modify strings, on the other hand, benefit from
 not using bracketed paste, so the application handles the text as if it
@@ -824,16 +824,16 @@ This option has no effect if mouse reporting is disabled by
 If set to \\='osc133, MisTTY sends clicks instead of the arrow keys to
 applications that report supporting it through OSC 133 click_events=1.
 
-If set to \\='always, MisTTY sends clicks instead of the arrow key
-whenever mouse reporting is enabled on the terminal in addition to when
-mouse reporting is enabled through the OSC 133 click_events option. to
-move the cursor.
+If set to \\='always, MisTTY sends clicks instead of the arrow keys
+to move the cursor whenever mouse reporting is enabled on the terminal,
+in addition to when mouse reporting is enabled through the OSC 133
+click_events option.
 
 Note that this is separate from `mistty-allow-mouse-reporting'. That is,
 you can use click to move even when `mistty-allow-mouse-reporting' is
 disabled.
 
-Set this to nil if you only want to use the arrow key to move the cursor
+Set this to nil if you only want to use the arrow keys to move the cursor
 in prompt mode."
   :group 'mistty-input
   :type '(choice
@@ -866,7 +866,7 @@ in prompt mode."
      (keyboard . "#")
      (keyboard-inactive . "")
      (mouse . "[M]")
-     (mouse . "(m)n"))
+     (mouse . "(m)"))
 
     (unicode
      (dead . "×_×")
@@ -888,7 +888,7 @@ All themes must define tags for the following ids:
  - \\='dead, displayed when the terminal command died
  - \\='running, displayed when there is no prompt
  - \\='prompt, displayed when a prompt is detected
- - \\='off, displayed when command is running
+ - \\='off, displayed when a command is running
  - \\='special-prompt, displayed when a special prompt is detected
  - \\='full, displayed in fullscreen mode
  - \\='capture, displayed while `mistty-capture-keyboard'
@@ -911,12 +911,12 @@ All IDs must be set in all themes.")
   "Choose the set of tags that appear in the modeline.
 
 This option allows you to choose which family of tags, defined in
-`mistty-tag-theme' are used to display the modeline.
+`mistty-tag-alist-alist', is used to display the modeline.
 
 This can be used to select your preferred theme as well as to adapt the
 tags to the capabilities of your display and font.
 
-Define your own themes to mistty-tag-alist-alist before selecting them
+Add your own themes to `mistty-tag-alist-alist' before selecting them
 here."
   :group 'mistty-appearance
   :require 'mistty
@@ -962,7 +962,7 @@ is writable, otherwise `user-emacs-directory'."
 
 ;;;###autoload
 (defcustom mistty-install-keep-output nil
-  "Keep around the *mistty-install* output buffer.
+  "Keep the *mistty-install* output buffer around.
 
 When this option is nil, which is the default, the buffer that displays
 installation details and progress created by `mistty-install' and
@@ -997,7 +997,7 @@ the shell via OSC 133 (through cmdline_url)."
                                           (list #'mistty-notify-command-finished))
   "Hook run when the shell reports a command finished with OSC 133.
 
-This hooks is called when a command has been reported as finished. It
+This hook is called when a command has been reported as finished. It
 takes one argument: the command exit status, which may be nil.
 
 It is called with the MisTTY buffer as current buffer with point set at
@@ -1021,17 +1021,17 @@ the list of possible values."
 
 (when (eval-when-compile (>= emacs-major-version 30))
   (defcustom mistty-notify-on-command-finished nil
-    "Send a notification when a command finished.
+    "Send a notification when a command finishes.
 
 Display a notification when the shell sends out OSC 133 D calls to
 report finished commands.
 
 If the value is \\='unfocused, the notification is not sent out when the
-terminal is unfocused. The terminal is focused if it is shown in at
+terminal is focused. The terminal is focused if it is shown in at
 least one selected window of a focused Emacs frame.
 
 The notification is sent out using `notifications-notify', which
-requires D-Bus support. To report the event some another way, or to
+requires D-Bus support. To report the event in some other way, or to
 customize the event, disable this option and add a custom notification
 method to `mistty-command-finished-hook'. See
 `mistty-notify-command-finished' for an example."
